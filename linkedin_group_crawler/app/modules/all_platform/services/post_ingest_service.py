@@ -426,6 +426,7 @@ def sync_process_and_save_posts_db(
                     {
                         "id": p.get("id"),
                         "group_id": p.get("group_id"),
+                        "id_author": p.get("id_author"),
                         "content": p.get("content"),
                         "post_url": p.get("post_url"),
                     }
@@ -437,13 +438,35 @@ def sync_process_and_save_posts_db(
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     if inserted_rows:
-        from app.modules.all_platform.services.crawl_exclude_service import auto_reject_if_excluded
+        from app.modules.all_platform.services.crawl_exclude_service import (
+            auto_reject_if_competitor,
+            auto_reject_if_duplicate_of_rejected,
+            auto_reject_if_excluded,
+        )
+        from app.modules.all_platform.services.crawl_exclude_source_service import (
+            auto_reject_if_source_excluded,
+        )
 
         for row in inserted_rows:
             try:
                 auto_reject_if_excluded(row.get("id"), "facebook", row.get("content") or "")
             except Exception as exc:
                 logger.warning("auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                if row.get("group_id"):
+                    auto_reject_if_source_excluded(row.get("id"), "facebook", "group", row.get("group_id"))
+                if row.get("id_author"):
+                    auto_reject_if_source_excluded(row.get("id"), "facebook", "author", row.get("id_author"))
+            except Exception as exc:
+                logger.warning("auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                auto_reject_if_competitor(row.get("id"), "facebook", row.get("content") or "")
+            except Exception as exc:
+                logger.warning("auto_reject_if_competitor lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                auto_reject_if_duplicate_of_rejected(row.get("id"), "facebook", "facebook_posts", row.get("content") or "")
+            except Exception as exc:
+                logger.warning("auto_reject_if_duplicate_of_rejected lỗi cho post_id=%s: %s", row.get("id"), exc)
 
     return inserted_count, inserted_post_urls, inserted_rows
 

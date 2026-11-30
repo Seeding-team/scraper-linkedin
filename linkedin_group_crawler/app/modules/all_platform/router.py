@@ -592,6 +592,7 @@ all_platform_router.include_router(post_evaluations_router)
 from app.modules.all_platform.routers.post_evaluation import router as post_evaluation_router
 from app.modules.all_platform.routers.post_call_result import router as post_call_result_router
 from app.modules.all_platform.routers.crawl_keywords import router as crawl_keywords_router
+from app.modules.all_platform.routers.crawl_sources import router as crawl_sources_router
 
 all_platform_router.include_router(
     post_evaluation_router,
@@ -607,6 +608,11 @@ all_platform_router.include_router(
     crawl_keywords_router,
     prefix="/crawl-keywords",
     tags=["All-Platform Crawl Keywords"],
+)
+all_platform_router.include_router(
+    crawl_sources_router,
+    prefix="/crawl-sources",
+    tags=["All-Platform Crawl Sources"],
 )
 
 # ── Zero-Account Fast Public Group Crawler (4G Mobile Proxy) ───────────────────

@@ -213,6 +213,15 @@ def save_youtube_crawl_batch(
 
     inserted_urls: list[str] = []
     if selected:
+        # Phuong an 3 (2026-11-30): YouTube truoc gio chi dedupe theo video_id (exact), chua
+        # co buoc khu trung lap NOI DUNG (title+description) nao - kenh spam van co the dang
+        # lai gan nhu nguyen van voi video_id khac. Bo sung giong cac luong cao khac.
+        from app.modules.all_platform.services.post_deduplication_service import filter_posts_by_unique_content
+        selected, skipped_content_dups = filter_posts_by_unique_content(supabase, TABLE, selected)
+        if skipped_content_dups > 0:
+            logger.info(f"[DEDUPE-YT] Đã loại bỏ {skipped_content_dups} video do trùng nội dung content!")
+
+    if selected:
         # ignore_duplicates: 2 lần cào song song cùng ra 1 video -> ON CONFLICT DO NOTHING.
         res = (
             supabase.table(TABLE)
@@ -220,6 +229,30 @@ def save_youtube_crawl_batch(
             .execute()
         )
         inserted_urls = [r["post_url"] for r in (res.data or []) if r.get("post_url")]
+
+        if res.data:
+            from app.modules.all_platform.services.crawl_exclude_service import (
+                auto_reject_if_competitor,
+                auto_reject_if_duplicate_of_rejected,
+            )
+            from app.modules.all_platform.services.crawl_exclude_source_service import (
+                auto_reject_if_source_excluded,
+            )
+
+            for row in res.data:
+                try:
+                    if row.get("id") and row.get("channel_id"):
+                        auto_reject_if_source_excluded(row.get("id"), "youtube", "channel", row.get("channel_id"))
+                except Exception as exc:
+                    logger.warning("[YOUTUBE-EXT] auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+                try:
+                    auto_reject_if_competitor(row.get("id"), "youtube", row.get("content") or "")
+                except Exception as exc:
+                    logger.warning("[YOUTUBE-EXT] auto_reject_if_competitor lỗi cho post_id=%s: %s", row.get("id"), exc)
+                try:
+                    auto_reject_if_duplicate_of_rejected(row.get("id"), "youtube", TABLE, row.get("content") or "")
+                except Exception as exc:
+                    logger.warning("[YOUTUBE-EXT] auto_reject_if_duplicate_of_rejected lỗi cho post_id=%s: %s", row.get("id"), exc)
 
     logger.info(
         "[YOUTUBE-EXT] keyword=%r links=%s | nhận=%d | URL lạ=%d | cũ=%d | đã có=%d | mới=%d | lưu=%d (limit=%d)",

@@ -260,6 +260,7 @@ def save_threads_crawl_batch(
                 "content": r.get("content"),
                 "post_url": r.get("post_url"),
                 "author_name": r.get("author_name") or r.get("author_username"),
+                "author_username": r.get("author_username"),
                 "post_time": r.get("post_time"),
                 "reactions": r.get("reactions") or 0,
                 "comments": r.get("comments") or 0,
@@ -272,7 +273,14 @@ def save_threads_crawl_batch(
         inserted_rows = []
 
     if inserted_rows:
-        from app.modules.all_platform.services.crawl_exclude_service import auto_reject_if_excluded
+        from app.modules.all_platform.services.crawl_exclude_service import (
+            auto_reject_if_competitor,
+            auto_reject_if_duplicate_of_rejected,
+            auto_reject_if_excluded,
+        )
+        from app.modules.all_platform.services.crawl_exclude_source_service import (
+            auto_reject_if_source_excluded,
+        )
 
         for row in inserted_rows:
             try:
@@ -281,6 +289,19 @@ def save_threads_crawl_batch(
                 )
             except Exception as exc:
                 logger.warning("[THREADS-EXT] auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                if row.get("author_username"):
+                    auto_reject_if_source_excluded(row.get("id"), "threads", "author", row.get("author_username"))
+            except Exception as exc:
+                logger.warning("[THREADS-EXT] auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                auto_reject_if_competitor(row.get("id"), "threads", row.get("content") or "")
+            except Exception as exc:
+                logger.warning("[THREADS-EXT] auto_reject_if_competitor lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                auto_reject_if_duplicate_of_rejected(row.get("id"), "threads", "threads_posts", row.get("content") or "")
+            except Exception as exc:
+                logger.warning("[THREADS-EXT] auto_reject_if_duplicate_of_rejected lỗi cho post_id=%s: %s", row.get("id"), exc)
 
     logger.info(
         "[THREADS-EXT] keyword=%r | nhận=%d | URL lạ=%d | cũ=%d | đã có=%d | mới=%d | lưu=%d (limit=%d)",

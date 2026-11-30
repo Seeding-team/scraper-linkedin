@@ -3,8 +3,14 @@
 import { useEffect, useState, useCallback } from "react";
 import { toast } from "sonner";
 import { useAppAuth } from "@/contexts/AppAuthContext";
-import { crawlKeywordsService } from "@/services/all-platform.service";
-import type { ExcludeKeyword, KeywordProposal } from "@/types/unified.types";
+import { crawlKeywordsService, crawlSourcesService } from "@/services/all-platform.service";
+import type { ExcludeKeyword, KeywordProposal, ExcludeSource, SourceProposal } from "@/types/unified.types";
+
+const SOURCE_TYPE_LABEL: Record<string, string> = {
+  group: "Nhóm",
+  author: "Tác giả",
+  channel: "Kênh",
+};
 
 interface PendingKeywordsPanelProps {
   onClose?: () => void;
@@ -15,9 +21,11 @@ export function PendingKeywordsPanel({ onClose, onKeywordUpdated }: PendingKeywo
   const { user } = useAppAuth();
   const isAdmin = user?.role === "admin";
 
-  const [activeTab, setActiveTab] = useState<"proposals" | "keywords">("proposals");
+  const [activeTab, setActiveTab] = useState<"proposals" | "keywords" | "sources">("proposals");
   const [proposals, setProposals] = useState<KeywordProposal[]>([]);
   const [keywords, setKeywords] = useState<ExcludeKeyword[]>([]);
+  const [sourceProposals, setSourceProposals] = useState<SourceProposal[]>([]);
+  const [sources, setSources] = useState<ExcludeSource[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Bulk select proposals
@@ -32,9 +40,11 @@ export function PendingKeywordsPanel({ onClose, onKeywordUpdated }: PendingKeywo
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [propRes, kwRes] = await Promise.all([
+      const [propRes, kwRes, srcPropRes, srcRes] = await Promise.all([
         crawlKeywordsService.listProposals("pending"),
         crawlKeywordsService.listExcludeKeywords(),
+        crawlSourcesService.listProposals("pending"),
+        crawlSourcesService.listExcludeSources(),
       ]);
 
       if (propRes.success && propRes.data) {
@@ -43,8 +53,14 @@ export function PendingKeywordsPanel({ onClose, onKeywordUpdated }: PendingKeywo
       if (kwRes.success && kwRes.data) {
         setKeywords(kwRes.data as ExcludeKeyword[]);
       }
+      if (srcPropRes.success && srcPropRes.data) {
+        setSourceProposals(srcPropRes.data as SourceProposal[]);
+      }
+      if (srcRes.success && srcRes.data) {
+        setSources(srcRes.data as ExcludeSource[]);
+      }
     } catch {
-      toast.error("Không thể tải danh sách từ khóa loại trừ.");
+      toast.error("Không thể tải danh sách từ khóa/nguồn loại trừ.");
     } finally {
       setIsLoading(false);
     }
@@ -175,6 +191,55 @@ export function PendingKeywordsPanel({ onClose, onKeywordUpdated }: PendingKeywo
     }
   };
 
+  // Duyệt đề xuất loại trừ nguồn
+  const handleApproveSource = async (id: string) => {
+    try {
+      const res = await crawlSourcesService.approveProposal(id);
+      if (res.success) {
+        toast.success("Đã duyệt đề xuất và đưa vào danh sách nguồn loại trừ.");
+        setSourceProposals((prev) => prev.filter((p) => p.id !== id));
+        void loadData();
+        onKeywordUpdated?.();
+      } else {
+        toast.error(res.message || "Không thể duyệt đề xuất.");
+      }
+    } catch {
+      toast.error("Lỗi khi duyệt đề xuất.");
+    }
+  };
+
+  const handleRejectSource = async (id: string) => {
+    const reason = prompt("Nhập lý do từ chối (tùy chọn):") || undefined;
+    try {
+      const res = await crawlSourcesService.rejectProposal(id, reason);
+      if (res.success) {
+        toast.info("Đã từ chối đề xuất.");
+        setSourceProposals((prev) => prev.filter((p) => p.id !== id));
+      } else {
+        toast.error(res.message || "Không thể từ chối đề xuất.");
+      }
+    } catch {
+      toast.error("Lỗi khi từ chối đề xuất.");
+    }
+  };
+
+  const handleDeleteSource = async (id: string) => {
+    if (!confirm("Bạn có chắc chắn muốn xóa nguồn loại trừ này?")) return;
+
+    try {
+      const res = await crawlSourcesService.deleteExcludeSource(id);
+      if (res.success) {
+        toast.success("Đã xóa nguồn loại trừ.");
+        setSources((prev) => prev.filter((s) => s.id !== id));
+        onKeywordUpdated?.();
+      } else {
+        toast.error(res.message || "Không thể xóa nguồn.");
+      }
+    } catch {
+      toast.error("Lỗi khi xóa nguồn.");
+    }
+  };
+
   return (
     <div className="bg-card rounded-2xl border border-border shadow-lg p-5 mb-5 space-y-4 animate-in fade-in">
       {/* Header */}
@@ -209,6 +274,15 @@ export function PendingKeywordsPanel({ onClose, onKeywordUpdated }: PendingKeywo
               }`}
             >
               Đang hoạt động ({keywords.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("sources")}
+              className={`px-3 py-1 rounded-lg transition ${
+                activeTab === "sources" ? "bg-card text-foreground shadow-xs font-bold" : "text-muted-foreground"
+              }`}
+            >
+              Nguồn loại trừ ({sourceProposals.length})
             </button>
           </div>
 
@@ -318,7 +392,7 @@ export function PendingKeywordsPanel({ onClose, onKeywordUpdated }: PendingKeywo
             </div>
           )}
         </div>
-      ) : (
+      ) : activeTab === "keywords" ? (
         /* TAB 2: TỪ KHÓA ĐANG HOẠT ĐỘNG */
         <div className="space-y-4">
           {/* Form thêm từ khóa trực tiếp */}
@@ -380,6 +454,97 @@ export function PendingKeywordsPanel({ onClose, onKeywordUpdated }: PendingKeywo
                 </span>
               ))
             )}
+          </div>
+        </div>
+      ) : (
+        /* TAB 3: NGUỒN LOẠI TRỪ (nhóm/tác giả/kênh) - đề xuất chờ duyệt + đang hoạt động */
+        <div className="space-y-4">
+          <div>
+            <h3 className="text-xs font-bold text-foreground mb-2">
+              Đề xuất chờ duyệt ({sourceProposals.length})
+            </h3>
+            {sourceProposals.length === 0 ? (
+              <div className="text-center py-4 text-xs text-muted-foreground italic">
+                Không có đề xuất loại trừ nguồn nào đang chờ duyệt.
+              </div>
+            ) : (
+              <div className="divide-y divide-border border border-border rounded-xl overflow-hidden bg-background">
+                {sourceProposals.map((item) => (
+                  <div key={item.id} className="p-3 flex items-center justify-between gap-3 text-xs hover:bg-muted/40 transition">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-foreground text-sm bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-md">
+                          {SOURCE_TYPE_LABEL[item.source_type] || item.source_type}: {item.source_label || item.source_id}
+                        </span>
+                        <span className="text-[10px] uppercase font-bold text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                          {item.platform}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          Đề xuất bởi: <b className="text-foreground">{item.proposer_name || "Thành viên"}</b>
+                        </span>
+                      </div>
+                      {item.reason && (
+                        <p className="text-muted-foreground text-[11px] mt-1 line-clamp-1 italic">
+                          Lý do: {item.reason}
+                        </p>
+                      )}
+                    </div>
+
+                    {isAdmin && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleRejectSource(item.id)}
+                          className="px-2.5 py-1 text-xs font-semibold rounded-lg text-rose-600 hover:bg-rose-50 border border-rose-200 transition"
+                        >
+                          Từ chối
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleApproveSource(item.id)}
+                          className="px-3 py-1 text-xs font-bold rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground transition shadow-2xs"
+                        >
+                          Duyệt
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h3 className="text-xs font-bold text-foreground mb-2">Đang hoạt động ({sources.length})</h3>
+            <div className="flex flex-wrap gap-2">
+              {sources.length === 0 ? (
+                <span className="text-xs text-muted-foreground italic">Chưa có nguồn loại trừ nào được thiết lập.</span>
+              ) : (
+                sources.map((src) => (
+                  <span
+                    key={src.id}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-muted border border-border text-foreground hover:border-border/80 transition shadow-2xs"
+                  >
+                    <span>
+                      {SOURCE_TYPE_LABEL[src.source_type] || src.source_type}: {src.source_label || src.source_id}
+                    </span>
+                    <span className="text-[9px] uppercase px-1 py-0.2 rounded bg-background text-muted-foreground font-bold">
+                      {src.platform}
+                    </span>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSource(src.id)}
+                        className="text-muted-foreground hover:text-rose-600 transition ml-0.5 font-bold"
+                        title="Xóa nguồn loại trừ"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
