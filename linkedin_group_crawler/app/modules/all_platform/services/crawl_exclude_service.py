@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app.core.supabase_client import execute_supabase_query, get_supabase_client
@@ -517,4 +517,116 @@ def auto_reject_null_lead_score_backlog() -> dict[str, Any]:
         len(summary["errors"]),
     )
     return summary
+
+
+# ── Phuong an 2 (2026-11-30): phat hien nhanh bai doi thu NGAY LUC CAO ─────────────────
+# lead_score_service.score_text_for_lead() da dung is_obvious_competitor_seller() lam
+# fast-path (an toan API), nhung chi chay o nhung ingest da noi vao score_and_save_posts()
+# (facebook_posts/linkedin_posts qua Extension/Public4G/cron 24h, threads_posts) VA CHI khi
+# da cau hinh OPENAI_API_KEY (is_lead_scoring_configured()) - neu chua cau hinh thi bai doi
+# thu van bi giu nguyen "chua danh gia". Ham nay la backstop MIEN PHI (khong goi AI), gan
+# 'khong-phu-hop' ngay (KHONG xoa - khac score_and_save_posts, giu nguyen trieu hoan tac
+# duoc qua Review Nhanh) - chay duoc tren CA 6 diem ingest, bao gom youtube_posts va nhanh
+# LinkedIn khong qua Extension (2 noi truoc gio KHONG co buoc loc doi thu nao, kieu AI hay
+# regex). Khong xung dot voi score_and_save_posts: neu AI sau do cung xac dinh la doi thu,
+# AI se xoa thang bai (voi no post_quick_review cua bai da bi xoa khong con y nghia, khong
+# loi gi); _apply_auto_not_suitable() tu dong bo qua neu bai da co danh gia khac.
+
+
+def auto_reject_if_competitor(post_id: str, platform: str, content: str) -> Optional[dict[str, Any]]:
+    """Tu dong gan 'khong-phu-hop' cho bai MOI CAO neu khop mau cau chao moi dich vu cua
+    doi thu/agency (is_obvious_competitor_seller(), dung chung voi lead_score_service.py +
+    nut "Loc sach bai doi thu") - goi ngay sau khi insert bai thanh cong o tang ingest."""
+    from app.modules.all_platform.services.post_deduplication_service import is_obvious_competitor_seller
+    from app.modules.all_platform.services.post_evaluation_service import get_review
+
+    is_comp, reason = is_obvious_competitor_seller(content)
+    if not is_comp:
+        return None
+
+    review = get_review(post_id, platform)
+    return _apply_auto_not_suitable(
+        post_id,
+        platform,
+        review,
+        reason=f"Tự động loại trừ do phát hiện mẫu câu chào mời dịch vụ của đối thủ: {reason}",
+        action_type="auto_exclude_competitor",
+        log_extra={"reason": reason},
+    )
+
+
+# ── Phuong an 3 (2026-11-30): bai moi cao TRUNG NOI DUNG voi bai da bi reject ──────────
+# filter_posts_by_unique_content() (post_deduplication_service.py) da chan bai TRUNG NOI
+# DUNG voi bat ky bai nao dang co trong bang (khong phan biet da danh gia hay chua) o tang
+# ingest - nhung chi quet 1500 dong gan nhat va KHONG chay o 3 diem ingest (cron 24h
+# Facebook, nhanh LinkedIn khong qua Extension, YouTube - da bo sung o cac file ingest,
+# xem comment o do). Ham nay la lop phong thu thu 2, hep hon nhung CHAC CHAN hon: chi so
+# khop voi nhung bai da bi danh gia 'khong-phu-hop' that su trong _DUPLICATE_LOOKBACK_DAYS
+# ngay gan nhat (khong phai TOAN BO bai dang co) - bat dung truong hop "bai rac dang lai
+# voi URL moi" ma khong can doan dinh nguon (khac Phuong an 4, khong can biet group/tac gia).
+_DUPLICATE_LOOKBACK_DAYS = 30
+
+
+def auto_reject_if_duplicate_of_rejected(
+    post_id: str,
+    platform: str,
+    table: str,
+    content: str,
+) -> Optional[dict[str, Any]]:
+    """Neu content (chuan hoa) trung voi 1 bai KHAC (post_id khac) da tung bi danh gia
+    'khong-phu-hop' (cung platform, trong _DUPLICATE_LOOKBACK_DAYS ngay gan nhat) thi tu
+    dong gan cung trang thai cho bai moi nay."""
+    from app.modules.all_platform.services.post_deduplication_service import normalize_content_for_dedupe
+    from app.modules.all_platform.services.post_evaluation_service import get_review
+
+    norm = normalize_content_for_dedupe(content)
+    if len(norm) < 15:
+        return None
+
+    supabase = get_supabase_client()
+    since_iso = (datetime.now(timezone.utc) - timedelta(days=_DUPLICATE_LOOKBACK_DAYS)).isoformat()
+
+    try:
+        rejected_rows = execute_supabase_query(
+            lambda: supabase.table("post_quick_review")
+            .select("post_id")
+            .eq("platform", platform)
+            .eq("evaluation_code", "khong-phu-hop")
+            .gte("evaluated_at", since_iso)
+            .execute()
+        ).data or []
+    except Exception as exc:
+        logger.warning("auto_reject_if_duplicate_of_rejected: lỗi đọc post_quick_review platform=%s: %s", platform, exc)
+        return None
+
+    rejected_ids = {str(r["post_id"]) for r in rejected_rows if r.get("post_id")}
+    rejected_ids.discard(str(post_id))
+    if not rejected_ids:
+        return None
+
+    try:
+        rows = execute_supabase_query(
+            lambda: supabase.table(table).select("id, content").in_("id", list(rejected_ids)).execute()
+        ).data or []
+    except Exception as exc:
+        logger.warning("auto_reject_if_duplicate_of_rejected: lỗi đọc nội dung bài ở bảng %s: %s", table, exc)
+        return None
+
+    matched_id = None
+    for row in rows:
+        if normalize_content_for_dedupe(row.get("content")) == norm:
+            matched_id = row.get("id")
+            break
+    if not matched_id:
+        return None
+
+    review = get_review(post_id, platform)
+    return _apply_auto_not_suitable(
+        post_id,
+        platform,
+        review,
+        reason=f"Tự động loại trừ do nội dung trùng với bài #{matched_id} đã từng bị đánh giá 'Chưa phù hợp'.",
+        action_type="auto_exclude_duplicate_content",
+        log_extra={"matched_post_id": matched_id},
+    )
 

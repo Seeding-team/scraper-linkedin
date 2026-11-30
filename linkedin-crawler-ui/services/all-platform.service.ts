@@ -3415,6 +3415,64 @@ export const crawlKeywordsService = {
   },
 };
 
+export const crawlSourcesService = {
+  listExcludeSources: (
+    platform?: string,
+    sourceType?: string,
+    status: string = "active"
+  ): Promise<ApiResponse<any[]>> => {
+    const params = new URLSearchParams();
+    if (platform) params.set("platform", platform);
+    if (sourceType) params.set("source_type", sourceType);
+    if (status) params.set("status", status);
+    const qs = params.toString();
+    return requestJson(`${BASE}/crawl-sources/exclude${qs ? `?${qs}` : ""}`);
+  },
+
+  createExcludeSource: (payload: {
+    platform: string;
+    source_type: "group" | "author" | "channel";
+    source_id: string;
+    source_label?: string | null;
+    status?: string;
+  }): Promise<ApiResponse<any>> => {
+    return requestJson(`${BASE}/crawl-sources/exclude`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteExcludeSource: (id: string): Promise<ApiResponse<{ deleted: number }>> => {
+    return requestJson(`${BASE}/crawl-sources/exclude/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  listProposals: (status: string = "pending"): Promise<ApiResponse<any[]>> => {
+    return requestJson(`${BASE}/crawl-sources/proposals?status=${encodeURIComponent(status)}`);
+  },
+
+  approveProposal: (id: string): Promise<ApiResponse<any>> => {
+    return requestJson(`${BASE}/crawl-sources/proposals/${encodeURIComponent(id)}/approve`, {
+      method: "POST",
+    });
+  },
+
+  rejectProposal: (id: string, reason?: string): Promise<ApiResponse<any>> => {
+    return requestJson(`${BASE}/crawl-sources/proposals/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  bulkApproveProposals: (proposalIds: string[]): Promise<ApiResponse<{ approved_count: number; failed_count: number }>> => {
+    return requestJson(`${BASE}/crawl-sources/proposals/bulk-approve`, {
+      method: "POST",
+      body: JSON.stringify({ proposal_ids: proposalIds }),
+    });
+  },
+};
+
 
 // ── CRAWL SCHEDULE HISTORY (VÒNG CÀO TỪ LỊCH ĐA NỀN TẢNG) ────────────────────
 

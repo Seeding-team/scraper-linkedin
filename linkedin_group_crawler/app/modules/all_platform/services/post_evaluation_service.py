@@ -116,6 +116,17 @@ def update_evaluation(
         lambda: supabase.table("post_evaluation_history").insert(history_entry).execute()
     )
 
+    if new_code == "khong-phu-hop" and previous_code != "khong-phu-hop":
+        from app.modules.all_platform.services.keyword_auto_propose_service import (
+            maybe_auto_propose_keyword,
+        )
+        from app.modules.all_platform.services.crawl_exclude_source_service import (
+            maybe_auto_propose_source_exclusion,
+        )
+
+        maybe_auto_propose_keyword(post_id, platform)
+        maybe_auto_propose_source_exclusion(post_id, platform)
+
     fresh = get_review(post_id, platform)
     return fresh if fresh else saved_review
 
@@ -256,6 +267,22 @@ def batch_reject(
         execute_supabase_query(
             lambda: supabase.table("post_evaluation_history").insert(history_rows).execute()
         )
+
+    newly_rejected_ids = [
+        pid for pid in upsert_rows
+        if (current_map.get(pid["post_id"]) or {}).get("evaluation_code") != "khong-phu-hop"
+    ]
+    if newly_rejected_ids:
+        from app.modules.all_platform.services.keyword_auto_propose_service import (
+            maybe_auto_propose_keyword,
+        )
+        from app.modules.all_platform.services.crawl_exclude_source_service import (
+            maybe_auto_propose_source_exclusion,
+        )
+
+        for row in newly_rejected_ids:
+            maybe_auto_propose_keyword(row["post_id"], resolved_platform)
+            maybe_auto_propose_source_exclusion(row["post_id"], resolved_platform)
 
     logger.info("batch_reject completed batch_id=%s count=%d", batch_id, len(upsert_rows))
     return {

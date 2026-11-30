@@ -254,13 +254,33 @@ def save_extension_crawl_batch(
                 logger.exception("[LI-EXT] Không insert được linkedin_posts cho %s", group_url)
 
     if inserted_rows:
-        from app.modules.all_platform.services.crawl_exclude_service import auto_reject_if_excluded
+        from app.modules.all_platform.services.crawl_exclude_service import (
+            auto_reject_if_competitor,
+            auto_reject_if_duplicate_of_rejected,
+            auto_reject_if_excluded,
+        )
+        from app.modules.all_platform.services.crawl_exclude_source_service import (
+            auto_reject_if_source_excluded,
+        )
 
         for row in inserted_rows:
             try:
                 auto_reject_if_excluded(row.get("id"), "linkedin", row.get("content") or "")
             except Exception as exc:
                 logger.warning("[LI-EXT] auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                if id_group:
+                    auto_reject_if_source_excluded(row.get("id"), "linkedin", "group", id_group)
+            except Exception as exc:
+                logger.warning("[LI-EXT] auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                auto_reject_if_competitor(row.get("id"), "linkedin", row.get("content") or "")
+            except Exception as exc:
+                logger.warning("[LI-EXT] auto_reject_if_competitor lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                auto_reject_if_duplicate_of_rejected(row.get("id"), "linkedin", "linkedin_posts", row.get("content") or "")
+            except Exception as exc:
+                logger.warning("[LI-EXT] auto_reject_if_duplicate_of_rejected lỗi cho post_id=%s: %s", row.get("id"), exc)
 
     return {
         "success": True,

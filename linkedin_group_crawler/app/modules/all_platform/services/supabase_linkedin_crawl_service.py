@@ -164,6 +164,14 @@ def save_crawl_batch_to_supabase(
 
                 post_records = [rec]
 
+                # Phuong an 3 (2026-11-30): nhanh LinkedIn khong qua Extension nay truoc
+                # gio CHUA co buoc khu trung lap NOI DUNG nao (chi dedupe theo post_url o
+                # ON CONFLICT ben duoi) - bo sung giong het cac luong cao khac.
+                from app.modules.all_platform.services.post_deduplication_service import filter_posts_by_unique_content
+                post_records, skipped_content_dups = filter_posts_by_unique_content(supabase, "linkedin_posts", post_records)
+                if skipped_content_dups > 0:
+                    logger.info(f"[DEDUPE-LI] Đã loại bỏ {skipped_content_dups} bài viết do trùng nội dung content!")
+
                 if post_records:
                     res = supabase.table("linkedin_posts").upsert(
                         post_records, on_conflict="post_url"
@@ -171,13 +179,33 @@ def save_crawl_batch_to_supabase(
                     total_posts += len(post_records)
 
                     if res.data:
-                        from app.modules.all_platform.services.crawl_exclude_service import auto_reject_if_excluded
+                        from app.modules.all_platform.services.crawl_exclude_service import (
+                            auto_reject_if_competitor,
+                            auto_reject_if_duplicate_of_rejected,
+                            auto_reject_if_excluded,
+                        )
+                        from app.modules.all_platform.services.crawl_exclude_source_service import (
+                            auto_reject_if_source_excluded,
+                        )
 
                         for row in res.data:
                             try:
                                 auto_reject_if_excluded(row.get("id"), "linkedin", row.get("content") or "")
                             except Exception as exc:
                                 logger.warning("auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+                            try:
+                                if row.get("id_group"):
+                                    auto_reject_if_source_excluded(row.get("id"), "linkedin", "group", row.get("id_group"))
+                            except Exception as exc:
+                                logger.warning("auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+                            try:
+                                auto_reject_if_competitor(row.get("id"), "linkedin", row.get("content") or "")
+                            except Exception as exc:
+                                logger.warning("auto_reject_if_competitor lỗi cho post_id=%s: %s", row.get("id"), exc)
+                            try:
+                                auto_reject_if_duplicate_of_rejected(row.get("id"), "linkedin", "linkedin_posts", row.get("content") or "")
+                            except Exception as exc:
+                                logger.warning("auto_reject_if_duplicate_of_rejected lỗi cho post_id=%s: %s", row.get("id"), exc)
             except Exception:
                 logger.exception("Failed to upsert linkedin_posts for %s", group_url)
 

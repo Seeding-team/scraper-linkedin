@@ -942,3 +942,32 @@ export interface KeywordProposal {
   created_at?: string;
   updated_at?: string;
 }
+
+export interface ExcludeSource {
+  id: string;
+  platform: string;
+  source_type: "group" | "author" | "channel";
+  source_id: string;
+  source_label?: string | null;
+  status: "active" | "inactive";
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SourceProposal {
+  id: string;
+  platform: string;
+  source_type: "group" | "author" | "channel";
+  source_id: string;
+  source_label?: string | null;
+  reason?: string;
+  source_post_id?: string;
+  status: "pending" | "approved" | "rejected";
+  proposed_by?: string;
+  proposer_name?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  created_at?: string;
+  updated_at?: string;
+}

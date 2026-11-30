@@ -383,12 +383,16 @@ def get_call_result_stats(
         tables = [_POST_TABLE_BY_PLATFORM[platform]] if platform in _POST_TABLE_BY_PLATFORM else list(_POST_TABLE_BY_PLATFORM.values())
         total_count = 0
         for table in tables:
+            # Threads lọc theo post_time (ngày đăng thực tế), giống list bài viết
+            # (unified_posts_service._fetch_keyword_posts) — không phải crawl_date, nếu
+            # không "Tổng bài" sẽ đếm lệch với danh sách thực tế hiển thị cho Threads.
+            time_col = "post_time" if table == "threads_posts" else "crawl_date"
             try:
                 res = execute_supabase_query(
-                    lambda t=table: supabase.table(t)
+                    lambda t=table, c=time_col: supabase.table(t)
                     .select("id", count="exact")
-                    .gte("crawl_date", gte_utc)
-                    .lte("crawl_date", lte_utc)
+                    .gte(c, gte_utc)
+                    .lte(c, lte_utc)
                     .execute()
                 )
                 total_count += res.count or 0
@@ -436,8 +440,12 @@ def get_call_result_stats(
 
         suitable_ids: set[str] = set()
         for plat, table in platform_table_pairs:
-            def _run_posts_query(t=table, m=scope_member_id, lg_ids=linkedin_group_ids):
-                q = supabase.table(t).select("id").gte("crawl_date", gte_utc).lte("crawl_date", lte_utc)
+            # Threads lọc theo post_time (ngày đăng thực tế), giống list bài viết — xem
+            # chú thích ở _count_crawled_posts.
+            time_col = "post_time" if table == "threads_posts" else "crawl_date"
+
+            def _run_posts_query(t=table, m=scope_member_id, lg_ids=linkedin_group_ids, c=time_col):
+                q = supabase.table(t).select("id").gte(c, gte_utc).lte(c, lte_utc)
                 if m:
                     if t == "linkedin_posts":
                         q = q.in_("id_group", lg_ids or [_UNREACHABLE_ID])
@@ -538,12 +546,15 @@ def get_call_result_stats(
         )
         unique_phones: set[str] = set()
         for plat, table in platform_table_pairs:
+            # Threads lọc theo post_time (ngày đăng thực tế), giống list bài viết — xem
+            # chú thích ở _count_crawled_posts.
+            time_col = "post_time" if table == "threads_posts" else "crawl_date"
             try:
                 post_rows = execute_supabase_query(
-                    lambda t=table: supabase.table(t)
+                    lambda t=table, c=time_col: supabase.table(t)
                     .select("id, content")
-                    .gte("crawl_date", gte_utc)
-                    .lte("crawl_date", lte_utc)
+                    .gte(c, gte_utc)
+                    .lte(c, lte_utc)
                     .execute()
                 ).data or []
             except Exception as exc:

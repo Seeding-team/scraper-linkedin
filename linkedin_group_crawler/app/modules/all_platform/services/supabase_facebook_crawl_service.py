@@ -211,6 +211,17 @@ def save_facebook_crawl_to_supabase(user_id: str, summaries: List[GroupSummary])
     if not posts_to_insert:
         return {"total_posts": 0, "errors": errors, "duplicates": 0, "inserted_posts": inserted_posts}
 
+    # Phuong an 3 (2026-11-30): nhanh cao 24h tu dong truoc gio CHUA co buoc khu trung lap
+    # NOI DUNG nao (chi dedupe theo post_url o ON CONFLICT ben duoi) - bo sung giong het
+    # post_ingest_service.py/supabase_linkedin_extension_crawl_service.py/
+    # supabase_threads_extension_crawl_service.py de dong bo hanh vi giua cac luong cao.
+    from app.modules.all_platform.services.post_deduplication_service import filter_posts_by_unique_content
+    posts_to_insert, skipped_content_dups = filter_posts_by_unique_content(supabase, "facebook_posts", posts_to_insert)
+    if skipped_content_dups > 0:
+        logger.info(f"[DEDUPE-FB-24H] Đã loại bỏ {skipped_content_dups} bài viết do trùng nội dung content!")
+    if not posts_to_insert:
+        return {"total_posts": 0, "errors": errors, "duplicates": 0, "inserted_posts": inserted_posts}
+
     try:
         # ignore_duplicates=True -> ON CONFLICT (post_url) DO NOTHING ở tầng DB: atomic,
         # race-safe (giống hệt pattern đã dùng ở post_ingest_service.py/
@@ -246,13 +257,35 @@ def save_facebook_crawl_to_supabase(user_id: str, summaries: List[GroupSummary])
         ]
 
         if res.data:
-            from app.modules.all_platform.services.crawl_exclude_service import auto_reject_if_excluded
+            from app.modules.all_platform.services.crawl_exclude_service import (
+                auto_reject_if_competitor,
+                auto_reject_if_duplicate_of_rejected,
+                auto_reject_if_excluded,
+            )
+            from app.modules.all_platform.services.crawl_exclude_source_service import (
+                auto_reject_if_source_excluded,
+            )
 
             for row in res.data:
                 try:
                     auto_reject_if_excluded(row.get("id"), "facebook", row.get("content") or "")
                 except Exception as exc:
                     logger.warning("auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+                try:
+                    if row.get("group_id"):
+                        auto_reject_if_source_excluded(row.get("id"), "facebook", "group", row.get("group_id"))
+                    if row.get("id_author"):
+                        auto_reject_if_source_excluded(row.get("id"), "facebook", "author", row.get("id_author"))
+                except Exception as exc:
+                    logger.warning("auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+                try:
+                    auto_reject_if_competitor(row.get("id"), "facebook", row.get("content") or "")
+                except Exception as exc:
+                    logger.warning("auto_reject_if_competitor lỗi cho post_id=%s: %s", row.get("id"), exc)
+                try:
+                    auto_reject_if_duplicate_of_rejected(row.get("id"), "facebook", "facebook_posts", row.get("content") or "")
+                except Exception as exc:
+                    logger.warning("auto_reject_if_duplicate_of_rejected lỗi cho post_id=%s: %s", row.get("id"), exc)
 
             # Việc A (2026-11-26): nối luồng cào 24h tự động vào AI lead-scoring, đúng
             # cơ chế Extension/Public4G đang dùng (post_ingest_service.py) — bao gồm cả
