@@ -272,7 +272,8 @@ def save_facebook_crawl_to_supabase(user_id: str, summaries: List[GroupSummary])
                 except Exception as exc:
                     logger.warning("auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
                 try:
-                    # Loại trừ theo NHÓM đã bị tắt (2026-12-01) - xem crawl_exclude_source_service.py.
+                    if row.get("group_id"):
+                        auto_reject_if_source_excluded(row.get("id"), "facebook", "group", row.get("group_id"))
                     if row.get("id_author"):
                         auto_reject_if_source_excluded(row.get("id"), "facebook", "author", row.get("id_author"))
                 except Exception as exc:
