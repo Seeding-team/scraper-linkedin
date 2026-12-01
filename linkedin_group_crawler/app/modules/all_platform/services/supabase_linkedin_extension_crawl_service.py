@@ -259,14 +259,20 @@ def save_extension_crawl_batch(
             auto_reject_if_duplicate_of_rejected,
             auto_reject_if_excluded,
         )
-        # Loại trừ theo NHÓM đã bị tắt (2026-12-01) - LinkedIn không còn nguồn nào để loại
-        # trừ tự động (không có định danh tác giả ổn định) - xem crawl_exclude_source_service.py.
+        from app.modules.all_platform.services.crawl_exclude_source_service import (
+            auto_reject_if_source_excluded,
+        )
 
         for row in inserted_rows:
             try:
                 auto_reject_if_excluded(row.get("id"), "linkedin", row.get("content") or "")
             except Exception as exc:
                 logger.warning("[LI-EXT] auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+            try:
+                if id_group:
+                    auto_reject_if_source_excluded(row.get("id"), "linkedin", "group", id_group)
+            except Exception as exc:
+                logger.warning("[LI-EXT] auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
             try:
                 auto_reject_if_competitor(row.get("id"), "linkedin", row.get("content") or "")
             except Exception as exc:

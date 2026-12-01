@@ -184,15 +184,20 @@ def save_crawl_batch_to_supabase(
                             auto_reject_if_duplicate_of_rejected,
                             auto_reject_if_excluded,
                         )
-                        # Loại trừ theo NHÓM đã bị tắt (2026-12-01) - LinkedIn không còn
-                        # nguồn nào để loại trừ tự động (không có định danh tác giả ổn định) -
-                        # xem crawl_exclude_source_service.py.
+                        from app.modules.all_platform.services.crawl_exclude_source_service import (
+                            auto_reject_if_source_excluded,
+                        )
 
                         for row in res.data:
                             try:
                                 auto_reject_if_excluded(row.get("id"), "linkedin", row.get("content") or "")
                             except Exception as exc:
                                 logger.warning("auto_reject_if_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
+                            try:
+                                if row.get("id_group"):
+                                    auto_reject_if_source_excluded(row.get("id"), "linkedin", "group", row.get("id_group"))
+                            except Exception as exc:
+                                logger.warning("auto_reject_if_source_excluded lỗi cho post_id=%s: %s", row.get("id"), exc)
                             try:
                                 auto_reject_if_competitor(row.get("id"), "linkedin", row.get("content") or "")
                             except Exception as exc:

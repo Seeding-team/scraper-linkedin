@@ -370,12 +370,9 @@ def _resolve_source_candidates(post_id: str, platform: str) -> list[dict[str, An
         return []
 
     supabase = get_supabase_client()
-    # Loại trừ theo NHÓM đã bị tắt (2026-12-01, xác nhận người dùng): blast radius quá lớn -
-    # chặn 1 nhóm chỉ vì 1-2 bài rác lọt vào có thể mất luôn các lead tốt khác của nhóm đó.
-    # LinkedIn CHỈ từng có source_type='group' (không có định danh tác giả ổn định - xem
-    # docstring module) nên giờ không còn ứng viên loại trừ nguồn nào cho LinkedIn nữa.
     select_cols = {
-        "facebook": "id_author",
+        "facebook": "group_id, id_author",
+        "linkedin": "id_group",
         "threads": "author_username",
         "youtube": "channel_id",
     }.get(platform)
@@ -396,6 +393,11 @@ def _resolve_source_candidates(post_id: str, platform: str) -> list[dict[str, An
     candidates: list[dict[str, Any]] = []
 
     if platform == "facebook":
+        if row.get("group_id"):
+            candidates.append(
+                {"source_type": "group", "source_id": str(row["group_id"]), "source_label": None,
+                 "table": table, "source_column": "group_id"}
+            )
         if row.get("id_author"):
             reliable, name = _is_reliable_author_post(row["id_author"])
             if reliable:
@@ -403,6 +405,12 @@ def _resolve_source_candidates(post_id: str, platform: str) -> list[dict[str, An
                     {"source_type": "author", "source_id": str(row["id_author"]), "source_label": name,
                      "table": table, "source_column": "id_author"}
                 )
+    elif platform == "linkedin":
+        if row.get("id_group"):
+            candidates.append(
+                {"source_type": "group", "source_id": str(row["id_group"]), "source_label": None,
+                 "table": table, "source_column": "id_group"}
+            )
     elif platform == "threads":
         if row.get("author_username"):
             candidates.append(
