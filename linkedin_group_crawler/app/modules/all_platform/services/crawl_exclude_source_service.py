@@ -164,6 +164,10 @@ def list_source_proposals(status: Optional[str] = "pending") -> list[dict[str, A
     for r in rows:
         proposer = r.pop("app_users", None) or {}
         r["proposer_name"] = proposer.get("name") or proposer.get("email") or "Hệ thống (tự động)"
+        # Backfill hiển thị cho đề xuất cũ tạo TRƯỚC khi có _fetch_group_name() (source_label
+        # lưu NULL) - tra tên nhóm ngay lúc list, không sửa dữ liệu gốc trong DB.
+        if r.get("source_type") == "group" and not r.get("source_label"):
+            r["source_label"] = _fetch_group_name(r.get("platform"), r.get("source_id"))
     return rows
 
 
@@ -190,12 +194,18 @@ def approve_source_proposal(proposal_id: str, user: dict[str, Any]) -> dict[str,
         .execute()
     )
 
+    source_label = proposal.get("source_label")
+    if proposal.get("source_type") == "group" and not source_label:
+        # Đề xuất cũ tạo TRƯỚC khi có _fetch_group_name() (source_label lưu NULL) - tra lại
+        # tên nhóm ngay lúc duyệt để danh sách "Đang hoạt động" không hiện UUID thô.
+        source_label = _fetch_group_name(proposal.get("platform"), proposal.get("source_id"))
+
     created_source = create_exclude_source(
         {
             "platform": proposal.get("platform"),
             "source_type": proposal.get("source_type"),
             "source_id": proposal.get("source_id"),
-            "source_label": proposal.get("source_label"),
+            "source_label": source_label,
             "status": "active",
         },
         user,
@@ -361,6 +371,30 @@ def _is_reliable_author_post(author_post_id: Optional[str]) -> tuple[bool, Optio
     return True, row.get("name")
 
 
+_GROUP_TABLE_BY_PLATFORM = {
+    "facebook": "facebook_groups",
+    "linkedin": "linkedin_groups",
+}
+
+
+def _fetch_group_name(platform: str, group_id: Optional[str]) -> Optional[str]:
+    """Tên nhóm (facebook_groups/linkedin_groups.group_name) dùng làm source_label khi đề
+    xuất loại trừ nhóm - để UI hiện tên nhóm dễ nhận biết thay vì UUID thô."""
+    table = _GROUP_TABLE_BY_PLATFORM.get(platform)
+    if not table or not group_id:
+        return None
+    supabase = get_supabase_client()
+    try:
+        res = execute_supabase_query(
+            lambda: supabase.table(table).select("group_name").eq("id", group_id).maybe_single().execute()
+        )
+    except Exception as exc:
+        logger.warning("crawl_exclude_source: lỗi đọc tên nhóm %s id=%s: %s", table, group_id, exc)
+        return None
+    row = res.data if res else None
+    return row.get("group_name") if row else None
+
+
 def _resolve_source_candidates(post_id: str, platform: str) -> list[dict[str, Any]]:
     """Lấy danh sách (source_type, source_id, source_label, post_table, source_column) ứng
     viên loại trừ cho 1 bài - CHỈ gồm nguồn định danh CHẮC CHẮN (bỏ qua Facebook author
@@ -395,7 +429,8 @@ def _resolve_source_candidates(post_id: str, platform: str) -> list[dict[str, An
     if platform == "facebook":
         if row.get("group_id"):
             candidates.append(
-                {"source_type": "group", "source_id": str(row["group_id"]), "source_label": None,
+                {"source_type": "group", "source_id": str(row["group_id"]),
+                 "source_label": _fetch_group_name("facebook", row["group_id"]),
                  "table": table, "source_column": "group_id"}
             )
         if row.get("id_author"):
@@ -408,7 +443,8 @@ def _resolve_source_candidates(post_id: str, platform: str) -> list[dict[str, An
     elif platform == "linkedin":
         if row.get("id_group"):
             candidates.append(
-                {"source_type": "group", "source_id": str(row["id_group"]), "source_label": None,
+                {"source_type": "group", "source_id": str(row["id_group"]),
+                 "source_label": _fetch_group_name("linkedin", row["id_group"]),
                  "table": table, "source_column": "id_group"}
             )
     elif platform == "threads":
