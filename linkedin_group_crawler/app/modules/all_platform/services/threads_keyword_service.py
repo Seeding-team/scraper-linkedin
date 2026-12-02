@@ -383,7 +383,11 @@ async def evolve_and_select_keywords(
     active_rows = [r for r in rows if r.get("is_active")]
 
     # Nếu cả categories và registry đều hoàn toàn trống, nạp fallback mặc định
-    if not active_rows:
+    # (trừ khi bật DISABLE_THREADS_DEFAULT_KEYWORD_SEED=1 như môi trường Dev riêng).
+    disable_default_seed = (
+        os.getenv("DISABLE_THREADS_DEFAULT_KEYWORD_SEED", "").strip().lower() in {"1", "true", "yes"}
+    )
+    if not active_rows and not disable_default_seed:
         logger.info("[threads_keyword] Thư viện từ khóa trống, nạp bộ từ khóa khởi điểm...")
         add_keywords("Website", ["làm web", "thiết kế web", "thiết kế website", "landing page", "wordpress", "shopify", "ui ux"])
         add_keywords("Mobile App", ["mobile app", "app bán hàng", "làm app", "flutter", "react native"])
