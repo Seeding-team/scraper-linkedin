@@ -65,7 +65,24 @@ async def lifespan(_: FastAPI):
     # (tránh cào bằng acc production khi dev). Production không set -> chạy như cũ.
     import os as _os
     if _os.getenv("DISABLE_SCHEDULER", "").strip() in ("1", "true", "True"):
-        logger.warning("DISABLE_SCHEDULER enabled -> not starting scheduler.")
+        logger.warning("DISABLE_SCHEDULER enabled -> not starting legacy schedulers.")
+        if (
+            _os.getenv("ENABLE_PUBLIC_4G_24H_STANDALONE", "").strip().lower() in ("1", "true", "yes")
+            and _os.getenv("DISABLE_ALL_PLATFORM_CRAWL_24H", "").strip().lower() not in ("1", "true", "yes")
+        ):
+            async def _boot_public_4g_24h_standalone() -> None:
+                try:
+                    await asyncio.sleep(5)
+                    from app.modules.all_platform.services.public_4g_crawler_service import (
+                        public_crawl_orchestrator,
+                    )
+                    await public_crawl_orchestrator.maybe_trigger_scheduled_run(trigger_source="startup")
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    logger.exception("[PUBLIC-4G] Standalone startup auto-resume 24/24 failed")
+
+            public_4g_startup_task = asyncio.create_task(_boot_public_4g_24h_standalone())
     else:
         if _os.getenv("DISABLE_COMMENT_SCHEDULER", "").strip() not in ("1", "true", "True"):
             try:

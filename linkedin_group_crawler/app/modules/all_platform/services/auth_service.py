@@ -184,8 +184,16 @@ def decode_token(token: str) -> Optional[dict]:
         return None
 
 
+def _assert_email_allowed(email: str | None) -> None:
+    if not settings.is_email_allowed(email):
+        raise ValueError("Môi trường này đang khóa truy cập riêng tư. Email không có quyền sử dụng.")
+
+
 def register_user(email: str, password: str, name: Optional[str] = None) -> dict:
     """Register a new app user. Returns user data or raises ValueError."""
+    if settings.disable_public_register:
+        raise ValueError("Tính năng tự đăng ký đã bị tắt trên môi trường này.")
+    _assert_email_allowed(email)
     # Check if email already exists
     existing = execute_supabase_query(
         lambda: get_supabase_client().table("app_users").select("id").eq("email", email.lower()).execute()
@@ -226,6 +234,7 @@ def register_user(email: str, password: str, name: Optional[str] = None) -> dict
 
 def login_user(email: str, password: str) -> dict:
     """Login an existing app user. Returns user + token or raises ValueError."""
+    _assert_email_allowed(email)
     result = _execute_user_query(
         lambda fields: get_supabase_client()
         .table("app_users")
@@ -351,6 +360,7 @@ def login_with_google(id_token_str: str) -> dict:
     email = str(claims.get("email") or "").lower().strip()
     if not email:
         raise ValueError("Không lấy được email từ tài khoản Google")
+    _assert_email_allowed(email)
 
     result = _execute_user_query(
         lambda fields: get_supabase_client()
@@ -656,6 +666,7 @@ def change_password(user_id: str, current_password: str, new_password: str) -> N
 
 def reset_password_without_old(email: str, new_password: str) -> None:
     """Reset user password by email without verifying the current password."""
+    _assert_email_allowed(email)
     result = execute_supabase_query(
         lambda: get_supabase_client().table("app_users").select("id").eq("email", email.lower().strip()).execute()
     )

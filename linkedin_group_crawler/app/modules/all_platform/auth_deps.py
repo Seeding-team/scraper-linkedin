@@ -139,6 +139,8 @@ def get_current_user(request: Request, authorization: str | None = Header(defaul
         raise HTTPException(status_code=503, detail="Auth service temporarily unavailable") from exc
     if not user or not user.get("is_active", True):
         raise HTTPException(status_code=401, detail="User not found or inactive")
+    if not settings.is_email_allowed(user.get("email")):
+        raise HTTPException(status_code=403, detail="Tài khoản không nằm trong danh sách được phép truy cập")
     return user
 
 

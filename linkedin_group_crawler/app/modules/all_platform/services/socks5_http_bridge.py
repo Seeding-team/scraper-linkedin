@@ -324,11 +324,22 @@ class Socks5HttpBridge:
 
     async def _open_upstream(self, target_host: str, target_port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         if self.upstream["scheme"] in {"http", "https"}:
+            import base64
+
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(self.upstream["host"], self.upstream["port"]),
                 timeout=self.connect_timeout,
             )
-            connect_req = f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n\r\n"
+            header_lines = [
+                f"CONNECT {target_host}:{target_port} HTTP/1.1",
+                f"Host: {target_host}:{target_port}",
+            ]
+            u = self.upstream.get("username")
+            p = self.upstream.get("password") or ""
+            if u is not None and u != "":
+                token = base64.b64encode(f"{u}:{p}".encode("utf-8")).decode("ascii")
+                header_lines.append(f"Proxy-Authorization: Basic {token}")
+            connect_req = "\r\n".join(header_lines) + "\r\n\r\n"
             writer.write(connect_req.encode("latin-1"))
             await writer.drain()
             resp = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=self.connect_timeout)
@@ -421,6 +432,12 @@ def parse_proxy_entry(raw: str, default_scheme: str = "socks5") -> str:
             raise ValueError(f"Giao thức proxy không hỗ trợ: {scheme}")
         if not parsed.hostname or not parsed.port:
             raise ValueError(f"Thiếu host hoặc port trong proxy: {text}")
+        if parsed.username is not None:
+            raw_u = unquote(parsed.username)
+            raw_p = unquote(parsed.password or "")
+            auth = f"{quote(raw_u, safe='')}:{quote(raw_p, safe='')}@"
+            host_str = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+            return f"{scheme}://{auth}{host_str}:{parsed.port}"
         return text
 
     parts = text.split(":", 3)

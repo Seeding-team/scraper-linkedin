@@ -6,6 +6,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 
+from app.core.config import settings
 from app.modules.all_platform.auth_deps import require_admin
 from app.modules.all_platform.schemas import (
     RegisterRequest,
@@ -90,6 +91,10 @@ def _get_user_from_header(authorization: str | None, request: Request | None = N
         raise HTTPException(status_code=503, detail="Auth service temporarily unavailable") from exc
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="Account disabled")
+    if not settings.is_email_allowed(user.get("email")):
+        raise HTTPException(status_code=403, detail="Tài khoản không nằm trong danh sách được phép truy cập")
     return user
 
 
@@ -185,6 +190,12 @@ def auth_google_login(payload: GoogleLoginRequest, response: Response, request: 
 @router.post("/check-email")
 def auth_check_email(payload: CheckEmailRequest) -> BaseResponse:
     """Check if email exists for forgot password flow."""
+    if not settings.is_email_allowed(payload.email):
+        return BaseResponse(
+            success=False,
+            message="Môi trường này đang khóa truy cập riêng tư.",
+            data={"exists": False},
+        )
     user = get_user_by_email(payload.email)
     if user:
         return BaseResponse(success=True, message="Email exists", data={"exists": True})

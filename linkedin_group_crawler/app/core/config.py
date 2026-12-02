@@ -440,6 +440,14 @@ class Settings:
     jwt_access_token_expire_minutes: int = int(
         os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "10080"),
     )
+    allowed_login_emails: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            e.lower() for e in _parse_csv(os.getenv("ALLOWED_LOGIN_EMAILS"), default=())
+        ),
+    )
+    disable_public_register: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("DISABLE_PUBLIC_REGISTER"), default=False),
+    )
     google_oauth_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "")
     google_service_account_json_path: Path = field(
         default_factory=_google_service_account_json_from_env,
@@ -489,6 +497,18 @@ class Settings:
 
     messenger_bridge_url: str = os.getenv("MESSENGER_BRIDGE_URL", "").strip().rstrip("/")
     messenger_bridge_key: str = os.getenv("MESSENGER_BRIDGE_KEY", "").strip()
+
+    def is_email_allowed(self, email: str | None) -> bool:
+        """Return True if login/access is allowed for this email.
+
+        When ``ALLOWED_LOGIN_EMAILS`` is unset/empty (production default), every active
+        account is allowed. When set (e.g. isolated single-owner dev environment),
+        only listed emails (case-insensitive) are permitted.
+        """
+        if not self.allowed_login_emails:
+            return True
+        clean = (email or "").strip().lower()
+        return bool(clean and clean in self.allowed_login_emails)
 
     def __post_init__(self) -> None:
         if self.cors_origins is None:

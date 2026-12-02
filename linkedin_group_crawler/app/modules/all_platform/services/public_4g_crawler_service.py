@@ -3467,7 +3467,7 @@ class PublicCrawlOrchestrator:
             target_platform = platform
         else:
             prev_completed = self.last_completed_platform or cfg.get("last_completed_platform")
-            cycle_order: list[str] = ["facebook"]
+            cycle_order: list[str] = [] if (threads_sims and not fb_sims and alternating_enabled) else ["facebook"]
             if alternating_enabled:
                 cycle_order.append("threads")
             if bool(cfg.get("alternating_instagram_enabled", False)):

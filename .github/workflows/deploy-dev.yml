@@ -14,6 +14,10 @@ on:
         description: "Nhanh/commit muon deploy (de trong = dung dev moi nhat)"
         required: false
         default: "dev"
+      sync_from_prod:
+        description: "Co ghi de DB Dev tu Production khong? (MAC DINH false de giu data rieng cua Dev)"
+        required: false
+        default: "false"
 
 jobs:
   deploy:
@@ -71,7 +75,10 @@ jobs:
           echo "===== 2. Building stack 8080 ====="
           docker compose build frontend backend || true
 
-      - name: Dong bo database tu Main sang Dev
+      # KHOA AN TOAN: Mac dinh KHONG pg_dump tu Main/Prod de len Dev nua de giu nguyen
+      # du lieu & tai khoan co lap rieng tren Dev. Chi chay khi chon thu cong sync_from_prod=true.
+      - name: Dong bo database tu Main sang Dev (Chi khi duoc yeu cau thu cong)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.sync_from_prod == 'true'
         run: |
           echo "===== Syncing database from Main (10.30.194.82) to Dev (10.30.195.32) ====="
           docker run --rm -v "$PWD:/repo" postgres:alpine sh -c '
