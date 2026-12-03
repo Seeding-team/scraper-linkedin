@@ -126,6 +126,35 @@ def upload_attachment(
         return None, msg
 
 
+def key_from_public_url(public_url: str, bucket: str = BUCKET_NAME) -> str | None:
+    """Suy nguoc object key tu public URL (vd de xoa file rac khi huy import
+    Excel giua chung - KHONG luu key rieng o phia FE/DB, chi co URL)."""
+    marker = f"/object/public/{bucket}/"
+    idx = public_url.find(marker)
+    if idx == -1:
+        return None
+    return public_url[idx + len(marker):]
+
+
+def delete_attachment(public_url: str, bucket: str = BUCKET_NAME) -> str | None:
+    """Xoa 1 file da upload (dung key suy tu public_url). Tra None neu OK,
+    error message neu loi. KHONG raise - goi tu cleanup, loi khong nen chan
+    luong chinh (vd nguoi dung dong tab giua chung)."""
+    key = key_from_public_url(public_url, bucket)
+    if not key:
+        return "Khong suy duoc object key tu URL"
+    try:
+        from app.core.supabase_client import get_supabase_client
+
+        client = get_supabase_client()
+        client.storage.from_(bucket).remove([key])
+        return None
+    except Exception as exc:
+        msg = f"{type(exc).__name__}: {exc}"
+        logger.warning("Delete %s failed: %s", key, msg)
+        return msg
+
+
 def allowed_mime(content_type: str | None) -> bool:
     """Whitelist MIME cho phép. Tránh upload file thực thi."""
     if not content_type:

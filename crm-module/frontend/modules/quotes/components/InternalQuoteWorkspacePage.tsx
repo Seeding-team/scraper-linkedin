@@ -30,6 +30,7 @@ import {
   Target,
   User,
   History,
+  Download,
 } from 'lucide-react';
 import { seedingQuoteRepository } from '../repositories/SeedingQuoteRepository';
 import { seedingContractRepository } from '@/modules/contracts/repositories/SeedingContractRepository';
@@ -45,6 +46,8 @@ import { formatQuoteMoney } from '@/lib/currency';
 import { billingTermMultiplier, calculateItemTotal, calculateOverallDiscountSummary, calculateSectionTotal } from '../utils/quoteCalculations';
 import { ACTIVITY_LABELS, PROCESSING_STAGE_LABELS } from '../utils/quoteActivity';
 import { paymentPlanAmounts } from '../utils/paymentPlan';
+import { ExcelBusinessSheetFullView } from './ExcelBusinessSheetFullView';
+import type { QuoteExcelImportSnapshot } from '../types';
 
 const PLACEHOLDER = '—';
 
@@ -102,6 +105,21 @@ export function InternalQuoteWorkspacePage({ quoteId }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'in' | 'tongHop' | 'eu'>('overview');
+  const [restoringFullSheets, setRestoringFullSheets] = useState(false);
+
+  async function handleRestoreFullSheets() {
+    if (!quote) return;
+    setRestoringFullSheets(true);
+    try {
+      await seedingQuoteRepository.refreshExcelFullSheets(quote.id);
+      reloadRef.current?.();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Không khôi phục được dữ liệu Excel.');
+    } finally {
+      setRestoringFullSheets(false);
+    }
+  }
 
   const [createContractOpen, setCreateContractOpen] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -387,6 +405,15 @@ export function InternalQuoteWorkspacePage({ quoteId }: Props) {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {quoteData.excelImport?.fileUrl ? (
+              <a href={quoteData.excelImport.fileUrl} target="_blank" rel="noopener noreferrer">
+                <Button variant="outline" size="sm" className="h-8 text-xs font-medium border-slate-200 text-slate-700 hover:bg-slate-50 gap-1.5 cursor-pointer">
+                  <Download className="size-3.5 text-slate-500" />
+                  <span>Excel gốc</span>
+                </Button>
+              </a>
+            ) : null}
+
             <Link
               href={`/all-platform/quotes/${quote.id}?view=document${dealId ? `&dealId=${encodeURIComponent(dealId)}` : ''}`}
               target="_blank"
@@ -549,7 +576,39 @@ export function InternalQuoteWorkspacePage({ quoteId }: Props) {
           </div>
         </div>
 
-        {/* 2 CỘT */}
+        {quoteData.excelImport ? (
+          <div className="flex items-center gap-1.5 border-b border-slate-200">
+            {([
+              { key: 'overview', label: 'Tổng quan báo giá' },
+              { key: 'in', label: 'IN' },
+              { key: 'tongHop', label: 'TỔNG HỢP' },
+              { key: 'eu', label: 'EU' },
+            ] as const).map(t => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setActiveTab(t.key)}
+                className={`px-4 py-2.5 text-xs font-bold border-b-2 -mb-px transition-colors cursor-pointer ${
+                  activeTab === t.key
+                    ? 'border-[#c2185b] text-[#c2185b]'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {activeTab !== 'overview' && quoteData.excelImport ? (
+          <ExcelBusinessSheetFullView
+            snapshot={quoteData.excelImport as QuoteExcelImportSnapshot}
+            tab={activeTab}
+            onRestoreFullSheets={handleRestoreFullSheets}
+            restoring={restoringFullSheets}
+          />
+        ) : (
+        /* 2 CỘT */
         <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6 items-start">
           {/* TRÁI */}
           <div className="flex flex-col gap-6 min-w-0">
@@ -772,6 +831,7 @@ export function InternalQuoteWorkspacePage({ quoteId }: Props) {
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {createContractOpen && (

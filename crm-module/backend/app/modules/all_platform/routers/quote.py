@@ -6,9 +6,10 @@ token) không yêu cầu auth — dùng cho trang public không đăng nhập.
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -58,6 +59,7 @@ from app.modules.all_platform.services import (
     get_public_quote_form,
     get_quote,
     get_access_suggestions,
+    refresh_excel_full_sheets,
     get_quote_form,
     list_quote_forms,
     list_quote_versions,
@@ -496,6 +498,143 @@ def quotes_issuer_companies_create(
         return BaseResponse(success=False, message=friendly_supabase_error_message(e))
 
 
+# ── Import Báo Giá Excel (2026-12-03) - path tinh, dang ky TRUOC /{quote_id}. ──
+
+
+@quotes_router.post("/import-excel/parse")
+async def quotes_import_excel_parse(
+    file: UploadFile = File(...),
+    customer_id: Optional[str] = Form(None),
+    _user: dict = Depends(get_current_user),
+) -> BaseResponse:
+    """Buoc 1-2 cua wizard Import Excel: nhan file .xlsx, parse cau truc
+    (sheet IN/TONG HOP/EU + sheet gui khach tu dong nhan dien), upload file
+    goc + logo (neu co) len Storage, tra warning (KHONG tu sua so lieu)."""
+    import hashlib
+
+    from app.modules.all_platform.services.crm_attachment_service import upload_attachment
+    from app.modules.all_platform.services.quote_excel_import_service import (
+        QuoteExcelImportError,
+        parse_quote_excel,
+    )
+
+    try:
+        content = await file.read()
+        if not content:
+            return BaseResponse(success=False, message="File rỗng")
+        file_hash = hashlib.sha256(content).hexdigest()
+
+        try:
+            result = parse_quote_excel(content, file.filename or "import.xlsx")
+        except QuoteExcelImportError as e:
+            return BaseResponse(success=False, message=str(e))
+
+        file_url, upload_err = upload_attachment(
+            prefix="quote-excel-import",
+            customer_id=customer_id,
+            filename=file.filename or "import.xlsx",
+            content=content,
+            content_type=file.content_type,
+        )
+        if upload_err:
+            result["warnings"].append({"sheet": None, "row": None, "message": f"Không lưu được file gốc: {upload_err}", "level": "warning"})
+
+        duplicate_of = None
+        if customer_id:
+            duplicate_of = _find_duplicate_excel_import(customer_id, file_hash)
+
+        for cs in result["customerSheets"]:
+            logo = cs.pop("_logo", None)
+            cs["logoUrl"] = None
+            if logo:
+                safe_sheet = re.sub(r"[^A-Za-z0-9_-]+", "_", cs["sheet"])
+                logo_url, logo_err = upload_attachment(
+                    prefix="quote-excel-logo",
+                    customer_id=customer_id,
+                    filename=f"{safe_sheet}__{logo['filename']}",
+                    content=logo["bytes"],
+                    content_type=logo["mime"],
+                )
+                cs["logoUrl"] = logo_url
+                if logo_err:
+                    result["warnings"].append({"sheet": cs["sheet"], "row": None, "message": f"Không lưu được logo: {logo_err}", "level": "warning"})
+
+        return BaseResponse(
+            success=True,
+            data={
+                **result,
+                "fileUrl": file_url,
+                "fileHash": file_hash,
+                "fileName": file.filename,
+                "duplicateOf": duplicate_of,
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        return BaseResponse(success=False, message=friendly_supabase_error_message(e))
+
+
+@quotes_router.post("/import-excel/cleanup")
+async def quotes_import_excel_cleanup(
+    body: dict,
+    _user: dict = Depends(get_current_user),
+) -> BaseResponse:
+    """Don file Storage phat sinh khi wizard Import Excel bi huy giua chung
+    (file goc + logo da upload o buoc parse nhung khong tao bao gia nao
+    dung toi). FE goi khi user bam Huy sau buoc 1-2 (2026-12-03)."""
+    from app.modules.all_platform.services.crm_attachment_service import delete_attachment
+
+    urls = [u for u in (body.get("urls") or []) if isinstance(u, str) and u]
+    errors = []
+    for u in urls:
+        err = delete_attachment(u)
+        if err:
+            errors.append({"url": u, "error": err})
+    return BaseResponse(success=True, data={"deleted": len(urls) - len(errors), "errors": errors})
+
+
+def _find_duplicate_excel_import(customer_id: str, file_hash: str) -> Optional[dict]:
+    """Tim bao gia da import cung file (cung hash) cho customer nay -
+    canh bao trong wizard, KHONG chan import (user van co the tiep tuc)."""
+    try:
+        from app.core.supabase_client import get_supabase_client
+
+        db = get_supabase_client()
+        deal_rows = (
+            db.table("customer_leads")
+            .select("id")
+            .eq("customer_id", customer_id)
+            .execute()
+            .data
+            or []
+        )
+        deal_ids = [d["id"] for d in deal_rows]
+        if not deal_ids:
+            return None
+        rows = (
+            db.table("quotes")
+            .select("id, data, created_at")
+            .in_("deal_id", deal_ids)
+            .is_("deleted_at", "null")
+            .execute()
+            .data
+            or []
+        )
+        for row in rows:
+            row_data = row.get("data") or {}
+            excel_import = row_data.get("excelImport") or {}
+            if excel_import.get("fileHash") == file_hash:
+                return {
+                    "quoteId": row["id"],
+                    "title": row_data.get("quoteTitle"),
+                    "createdAt": row.get("created_at"),
+                }
+        return None
+    except Exception:
+        return None
+
+
 # ── Copy báo giá cross-workspace (2026-10-03, Phase 1 — xem
 # cross_workspace_quote_service.py cho toàn bộ ngữ cảnh/quy tắc). 4 route này
 # đều có path tĩnh ("cross-workspace/...") - phải đăng ký TRƯỚC /{quote_id}
@@ -908,6 +1047,25 @@ def quotes_access_suggestions(quote_id: str, user: dict = Depends(get_current_us
         if (_scoped or quote["status"] not in ("approved", "confirmed")) and not can_edit_quote(user, quote, lead):
             return BaseResponse(success=False, message="Không có quyền xem báo giá này")
         return BaseResponse(success=True, data=get_access_suggestions(quote_id))
+    except Exception as e:
+        return BaseResponse(success=False, message=friendly_supabase_error_message(e))
+
+
+@quotes_router.post("/{quote_id}/import-excel/refresh-full-sheets")
+def quotes_refresh_excel_full_sheets(quote_id: str, user: dict = Depends(get_current_user)) -> BaseResponse:
+    """Khoi phuc du lieu day du 3 sheet IN/TONG HOP/EU (fullSheets - co che
+    generic 2026-12-03) cho bao gia import Excel tu TRUOC khi co co che nay.
+    CHI ghi de data.excelImport.fullSheets, khong dong cham gia/stage/version
+    - cung gate quyen voi GET /{quote_id} (ai xem duoc bao gia nay moi duoc
+    khoi phuc du lieu hien thi noi bo cua no)."""
+    try:
+        quote, lead = _load_quote_and_lead(quote_id)
+        _scoped = get_scope_visible_user_ids(user) is not None
+        if (_scoped or quote["status"] not in ("approved", "confirmed")) and not can_edit_quote(user, quote, lead):
+            return BaseResponse(success=False, message="Không có quyền xem báo giá này")
+        return BaseResponse(success=True, data=apply_quote_field_permissions(refresh_excel_full_sheets(quote_id), user))
+    except ValueError as e:
+        return BaseResponse(success=False, message=str(e))
     except Exception as e:
         return BaseResponse(success=False, message=friendly_supabase_error_message(e))
 

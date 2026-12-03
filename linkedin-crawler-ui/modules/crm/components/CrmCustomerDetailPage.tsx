@@ -755,7 +755,7 @@ export function CrmCustomerDetailPage({ customerId }: { customerId: string }) {
   // 1, muc 9) - deal that duoc nap lazy (1 lan, dung luc bam Xem) de modal co
   // du du lieu Khach hang/Co hoi hien dung, khong dung ban Deal rut gon cua
   // trang nay.
-  const [quoteWorkspace, setQuoteWorkspace] = useState<{ quoteId: string | null; deal: Deal | null; initialProjectId?: string; initialDealId?: string; lockProject?: boolean } | null>(null);
+  const [quoteWorkspace, setQuoteWorkspace] = useState<{ quoteId: string | null; deal: Deal | null; initialProjectId?: string; initialDealId?: string; lockProject?: boolean; importSnapshot?: any } | null>(null);
   const [quoteWorkspaceLoading, setQuoteWorkspaceLoading] = useState(false);
   const [customerQuoteDeals, setCustomerQuoteDeals] = useState<Deal[]>([]);
   // "Tạo báo giá nhanh" tren Project card (Block 1) - mo thang CreateQuoteModal
@@ -1384,6 +1384,8 @@ export function CrmCustomerDetailPage({ customerId }: { customerId: string }) {
 
           {tab === 'quotes' && (
             <CustomerQuotesTab
+              customerId={customerId}
+              customerQuoteDeals={customerQuoteDeals}
               customerName={customer?.company_name || customer?.customer_name || ''}
               projectsSummary={projectsSummary}
               members={members}
@@ -1577,6 +1579,7 @@ export function CrmCustomerDetailPage({ customerId }: { customerId: string }) {
           initialDealId={quoteWorkspace.initialDealId}
           lockCustomer={quoteWorkspace.quoteId === null}
           lockProject={quoteWorkspace.lockProject}
+          initialImportSnapshot={quoteWorkspace.importSnapshot}
           onClose={() => setQuoteWorkspace(null)}
           onChanged={() => setReloadTick(t => t + 1)}
           onEditDraft={editQuote => setQuoteWorkspace({ quoteId: editQuote.id, deal: quoteWorkspace.deal, initialDealId: quoteWorkspace.initialDealId })}

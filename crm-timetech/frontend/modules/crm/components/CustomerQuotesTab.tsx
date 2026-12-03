@@ -6,8 +6,9 @@ import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import { CustomerColumnVisibilityMenu } from './CustomerColumnVisibilityMenu';
 import { useQuoteColumnPreferences, type QuoteColumnKey } from '../hooks/useQuoteColumnPreferences';
 import { seedingQuoteRepository, CopyQuoteCrossWorkspaceModal, MoveQuoteModal, calculateOverallDiscountSummary } from '../../quotes';
-import type { Quote } from '../../quotes';
+import type { Quote, QuoteExcelImportSnapshot } from '../../quotes';
 import { formatQuoteAmountOr, quoteCurrencyToVnd } from '@/lib/currency';
+import { ImportQuoteExcelWizard } from './ImportQuoteExcelWizard';
 
 const QUOTE_COLUMN_OPTIONS: Array<{ key: QuoteColumnKey; label: string }> = [
   { key: 'costTotal', label: 'Giá vốn' },
@@ -27,6 +28,8 @@ function marginBadgeClass(percent: number | null | undefined): string {
 }
 
 export function CustomerQuotesTab({
+  customerId,
+  customerQuoteDeals = [],
   customerName = '',
   projectsSummary,
   members = [],
@@ -62,6 +65,11 @@ export function CustomerQuotesTab({
   columnWorkspaceId = null,
   columnUserId = null,
 }: {
+  customerId?: string;
+  /** Danh sach Deal DAY DU (cung nguon voi QuoteWorkspaceModal, KHAC voi
+   * `deals` o duoi - vd `deals` co the rong/thieu field tuy trang goi) -
+   * dung cho dropdown "Cơ hội" cua ImportQuoteExcelWizard. */
+  customerQuoteDeals?: any[];
   customerName?: string;
   projectsSummary?: any;
   members?: any[];
@@ -102,6 +110,7 @@ export function CustomerQuotesTab({
   columnUserId?: string | null;
 }) {
   const [search, setSearch] = useState('');
+  const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [ownerFilter, setOwnerFilter] = useState<string>('all');
   const [pageSize, setPageSize] = useState<number>(20);
   const [page, setPage] = useState<number>(1);
@@ -381,6 +390,15 @@ export function CustomerQuotesTab({
           {/* Action Buttons */}
           <Button
             size="sm"
+            variant="outline"
+            className="h-8 text-xs gap-1.5 font-medium px-3.5 rounded-lg"
+            onClick={() => setImportWizardOpen(true)}
+          >
+            <FileText className="size-3.5" />
+            <span>Import Excel</span>
+          </Button>
+          <Button
+            size="sm"
             className="h-8 text-xs bg-[#c2185b] hover:bg-[#a91549] text-white gap-1.5 font-medium px-3.5 rounded-lg shadow-2xs"
             onClick={() => setQuoteWorkspace({ quoteId: null, deal: null })}
           >
@@ -389,6 +407,21 @@ export function CustomerQuotesTab({
           </Button>
         </div>
       </div>
+
+      {importWizardOpen ? (
+        <ImportQuoteExcelWizard
+          customerId={customerId}
+          deals={customerQuoteDeals.length ? customerQuoteDeals : deals}
+          contacts={allContacts}
+          onClose={() => setImportWizardOpen(false)}
+          onImport={(snapshot: QuoteExcelImportSnapshot) => {
+            setImportWizardOpen(false);
+            const dealSource = customerQuoteDeals.length ? customerQuoteDeals : deals;
+            const deal = dealSource.find((d: any) => d.id === snapshot.dealId) || null;
+            setQuoteWorkspace({ quoteId: null, deal, initialDealId: snapshot.dealId, importSnapshot: snapshot });
+          }}
+        />
+      ) : null}
 
       {/* Copy nhiều báo giá cùng lúc (2026-10-03) - chỉ hiện khi admin đã tick
        * ít nhất 1 dòng. */}

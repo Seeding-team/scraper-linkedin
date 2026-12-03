@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { API_BASE_URL, API_KEY, IS_STANDALONE_CRM, CURRENT_WORKSPACE_INSTANCE } from '@/lib/env';
 import { seedingQuoteRepository, QuoteApprovalRequiresExceptionError, QuoteDocumentRenderer, QuotePrintLayoutSaveButton, buildPublicQuoteUrl } from '@/modules/quotes';
 import { CRM_INSTANCE } from '@/modules/quotes/utils/publicQuoteUrl';
-import type { Quote, QuoteActivityLogEntry, QuoteHandoffChecklist, QuoteItem, QuoteProcessingStage, QuoteApprovalRuleSet, QuoteApprovalRuleType, QuoteRuleEvaluation, QuoteDeliveryLogEntry, QuoteForm, QuoteData, IssuerCompany, QuoteAccessSuggestion } from '@/modules/quotes';
+import type { Quote, QuoteActivityLogEntry, QuoteHandoffChecklist, QuoteItem, QuoteProcessingStage, QuoteApprovalRuleSet, QuoteApprovalRuleType, QuoteRuleEvaluation, QuoteDeliveryLogEntry, QuoteForm, QuoteData, IssuerCompany, QuoteAccessSuggestion, QuoteExcelImportSnapshot } from '@/modules/quotes';
 import type { ContactOption } from './dealHydration';
 import { applyIssuerCompanySnapshot, applyIssuerPaymentTermsSnapshot } from '../integrations/quotes/types';
 import type { AppUser } from '@/types/unified.types';
@@ -60,6 +60,7 @@ import { paymentPlanAmounts, paymentPlanPercent } from '@/modules/quotes/utils/p
 import type { BundleSnapshotComponent, BundleSnapshotValue, CustomBlock, PaymentPlanRow } from '@/modules/quotes/types';
 import { QuoteOutcomeSection } from './QuoteOutcomeSection';
 import { customerDisplay } from '../utils/customerNames';
+import { ExcelImportSnapshotCard } from '@/modules/quotes/components/ExcelImportSnapshotCard';
 
 /** 4 buoc THAT (Yeu cau bao gia/Thong tin ky thuat/Hoan thien gia ban/Cho
  * duyet-Phat hanh) - anh xa dung 1-1 voi `quotes.processing_stage` (migration
@@ -632,6 +633,7 @@ function groupActivityEntries(entries: QuoteActivityLogEntry[]): Array<{ entry: 
   return out;
 }
 
+
 /** Empty-state khi chua co ai duoc cau hinh Presale/Sale (quote_business_role) -
  * gon trong 1 dong nho (khong de text dai lam lech header info-row), CTA
  * THAT cho Admin/Leader (link that toi Quan ly thanh vien), chi dan lien he
@@ -1163,6 +1165,7 @@ export function QuoteWorkspaceModal({
   initialDealId,
   lockCustomer = false,
   lockProject = false,
+  initialImportSnapshot,
 }: {
   /** null = che do TAO MOI ("+ Yeu cau ho tro bao gia") - workspace hien day
    * du UI ngay nhung CHUA co record that nao cho toi khi bam Luu nhap/Gui yeu
@@ -1195,6 +1198,11 @@ export function QuoteWorkspaceModal({
   initialDealId?: string;
   lockCustomer?: boolean;
   lockProject?: boolean;
+  /** Snapshot tu wizard "Import Báo Giá Excel" (ImportQuoteExcelWizard.tsx) -
+   * CHI ap dung khi tao moi (quoteId=null), dien san itemsDraft/issuer/
+   * Presale-Sale/priceMode + stash nguyen snapshot vao data.excelImport luc
+   * tao de 3 tab noi bo (IN/TONG HOP/EU) doc lai sau nay. */
+  initialImportSnapshot?: QuoteExcelImportSnapshot | null;
 }) {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [loading, setLoading] = useState(Boolean(quoteId));
@@ -2216,6 +2224,15 @@ export function QuoteWorkspaceModal({
   useEffect(() => {
     const rawItems = quote?.items ? normalizeLoadedParentIds(sanitizeDraftQuoteItems(flattenItemTree(quote.items))) : [];
     const itemDiscountTypes = quote?.data?.itemDiscountTypes || {};
+    // Tai tao excelLocked khi RELOAD 1 quote da import (BUG THAT DA GAP: field
+    // nay von CHI duoc set luc prefill tu wizard (1 lan duy nhat luc tao), nen
+    // sau khi mo lai quote (quote.items tu server KHONG mang excelLocked) thi
+    // lan "Luu" dau tien se KHONG forward vatAmount nua -> backend tinh lai VAT
+    // tu %, mat gia tri Excel goc. Bat lai dung: moi dong co vatAmount != null
+    // CUA 1 quote co data.excelImport chac chan la gia tri Excel chua bi sua
+    // tay (moi thao tac sua tay - doi gia/SL/VAT/giam gia - deu xoa dong thoi
+    // ca excelLocked lan vatAmount, xem cac onChange/handle* ben duoi).
+    const isExcelImportQuote = Boolean(quote?.data?.excelImport);
     const nextItems = rawItems.map((item, idx) => {
       const key = item.id || `row_${idx}`;
       const savedType = item.discountType || itemDiscountTypes[key] || (item.id ? itemDiscountTypes[item.id] : undefined);
@@ -2223,6 +2240,7 @@ export function QuoteWorkspaceModal({
       return {
         ...item,
         discountType: resolvedType,
+        ...(isExcelImportQuote ? { excelLocked: item.vatAmount != null } : {}),
       };
     });
     setItemsDraft(nextItems);
@@ -2232,6 +2250,64 @@ export function QuoteWorkspaceModal({
     persistedDraftSnapshotRef.current = makeWorkspaceSnapshot(nextItems, quote?.data, quote?.overallDiscountPercent ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quote?.id]);
+
+  // Dien san tu wizard "Import Báo Giá Excel" (2026-12-03) - CHI o create-mode,
+  // chay 1 LAN DUY NHAT (importAppliedRef). PHAI dung ky SAU effect "reset
+  // itemsDraft theo quote?.id" ngay o TREN (bug that da gap: effect kia luon
+  // set itemsDraft=[] moi khi quote?.id doi - ke ca lan dau tien quote=null -
+  // neu prefill nay dung ky TRUOC, no se bi effect kia ghi de ngay sau cung 1
+  // commit, lam bang hang muc trong trang du da import xong).
+  const importAppliedRef = useRef(false);
+  useEffect(() => {
+    if (quote || !initialImportSnapshot || importAppliedRef.current) return;
+    importAppliedRef.current = true;
+    const snap = initialImportSnapshot;
+    setDraftTitle(`Nhập từ Excel - ${snap.meta.customer_name || snap.fileName}`);
+    setItemsDraft(
+      snap.items.map(it => ({
+        rowType: 'item' as const,
+        description: it.description,
+        // Excel nguon KHONG co cot "Ten san pham" ngan tach rieng khoi "Mo
+        // ta" - moi dong chi co DUY NHAT 1 cau dai (vd CG-EU: "CHI TIET
+        // THIET BI", DTC-EU: "Hang muc"). Theo yeu cau user (2026-12-03):
+        // co SKU thi dung SKU lam ten ngan; KHONG co SKU thi de TRONG o cot
+        // Ten (khong nhet nguyen cau dai vao do) - dung ' ' (khac '') de
+        // thang qua check `item.serviceDescription || item.description` o
+        // InternalQuoteWorkspacePage.tsx/QuoteWorkspaceModal.tsx (fallback
+        // nay dung CHUNG cho moi loai bao gia, khong rieng Excel import, nen
+        // khong sua o do - sua tai day moi dung dung 1 cho, khong anh huong
+        // bao gia tao tay khac).
+        serviceDescription: it.sku || ' ',
+        unit: it.unit || undefined,
+        warrantyScope: it.warrantyScope || undefined,
+        quantity: it.quantity || 1,
+        unitPrice: it.unitPrice,
+        vatRate: it.vatRate ?? 0,
+        costPrice: it.costPrice ?? null,
+        note: it.sku ? `SKU: ${it.sku}` : undefined,
+        // Khop CHINH XAC so tien VAT da ghi san trong Excel (co the da lam
+        // tron theo cach rieng cua file, khac voi vatRate*subtotal tinh
+        // lai) - xem giai thich day du o khai bao field `excelLocked`.
+        ...(it.vatAmount != null ? { vatAmount: it.vatAmount, excelLocked: true } : {}),
+      }))
+    );
+    if (snap.issuerCompanyId) setDraftIssuerCompanyIdOverride(snap.issuerCompanyId);
+    if (snap.technicalOwnerId) setDraftTechnicalOwnerId(snap.technicalOwnerId);
+    if (snap.quoteOwnerId) setDraftQuoteOwnerId(snap.quoteOwnerId);
+    if (snap.dealId) setDraftDealId(snap.dealId);
+    if (snap.contactId) setDraftContactId(snap.contactId);
+    // KHONG hardcode 'exclusive' - backend da suy ra tu tieu de cot thuc te
+    // cua sheet gui khach duoc chon (vd "Don gia sau thue" vs "Don gia"),
+    // file khac co the la inclusive.
+    setDraftPriceMode(snap.priceMode === 'inclusive' ? 'inclusive' : 'exclusive');
+    if (snap.meta.customer_name || snap.meta.customer_address) {
+      setDraftRecipientFields(prev => ({
+        ...prev,
+        customerCompanyName: snap.meta.customer_name || prev.customerCompanyName,
+      }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialImportSnapshot, quote]);
 
   // Che do TAO MOI (chua co quote that): "dirty" = nguoi dung da nhap/chon gi do
   // vao form (khach hang, co hoi, hang muc, mo ta...) nhung chua bam Luu.
@@ -2394,7 +2470,7 @@ export function QuoteWorkspaceModal({
       const subtotal = calculateItemSubtotal(row, workspaceCurrency, workspacePriceMode);
       const clampedPct = clampDiscountPercent(discountPercent);
       const amt = roundQuoteMoney((subtotal * clampedPct) / 100, workspaceCurrency);
-      return { ...row, discountType: 'percent' as const, discountPercent: clampedPct, discountAmount: amt };
+      return { ...row, discountType: 'percent' as const, discountPercent: clampedPct, discountAmount: amt, excelLocked: false, vatAmount: undefined };
     });
     setItemsDraft(nextItems);
     if (quote) void persistQuote({ items: nextItems }, { silent: true });
@@ -2406,7 +2482,7 @@ export function QuoteWorkspaceModal({
       const subtotal = calculateItemSubtotal(row, workspaceCurrency, workspacePriceMode);
       const clampedAmount = roundQuoteMoney(Math.max(0, Math.min(discountAmount, subtotal)), workspaceCurrency);
       const pct = subtotal > 0 ? clampDiscountPercent((clampedAmount / subtotal) * 100) : 0;
-      return { ...row, discountType: 'amount' as const, discountAmount: clampedAmount, discountPercent: pct };
+      return { ...row, discountType: 'amount' as const, discountAmount: clampedAmount, discountPercent: pct, excelLocked: false, vatAmount: undefined };
     });
     setItemsDraft(nextItems);
     if (quote) void persistQuote({ items: nextItems }, { silent: true });
@@ -2554,6 +2630,22 @@ export function QuoteWorkspaceModal({
     setItemsDraft(prev => prev.map((r, i) => (i === index ? applyCostToRow(r, cost) : r)));
   }
 
+  /** Danh sach dong sheet IN cua file Excel da import - dung de Presale CHON
+   * LAI dong tham chieu gia von khi parser khong tu khop duoc SKU/STT (vd
+   * Transceiver trong file mau Asia Dragon). KHONG tu dien 0d, Presale phai
+   * chu dong chon hoac go tay. */
+  const excelInSheetRows: Array<{ stt?: string | null; description?: string | null; unitPrice?: number | null }> =
+    (initialImportSnapshot?.businessSheets?.in as any[] | undefined) ??
+    ((quote?.data as any)?.excelImport?.businessSheets?.in as any[] | undefined) ??
+    [];
+
+  function handlePickCostFromInSheet(index: number, rowIdx: number) {
+    if (rowIdx < 0) return;
+    const row = excelInSheetRows[rowIdx];
+    if (!row || row.unitPrice == null) return;
+    handleCostPriceChange(index, row.unitPrice);
+  }
+
   function handleCostPriceBlur() {
     void persistQuote({}, { silent: true });
   }
@@ -2651,6 +2743,10 @@ export function QuoteWorkspaceModal({
           ...row,
           unitPrice: price,
           discountAmount: undefined,
+          // Sale da sua gia khach - so VAT literal lay tu Excel (neu co) khong
+          // con dung nua, tra ve tinh lai binh thuong tu vatRate*subtotal.
+          excelLocked: false,
+          vatAmount: undefined,
           ...(workspaceCurrency === 'USD' ? { unitPriceVnd: undefined } : {}),
           costPrice,
           // Giong het pattern cua handleCostPriceChange (sua Gia von tay): costPriceVnd (goc VND
@@ -2978,6 +3074,11 @@ export function QuoteWorkspaceModal({
       discountAmount: row.discountAmount,
       discountType: row.discountType,
       vatRate: row.vatRate ?? 0,
+      // Chi forward khi excelLocked (xem giai thich o khai bao field trong
+      // types/index.ts) - moi truong hop khac VAN giu nguyen hanh vi cu
+      // (khong gui, BE tu tinh lai tu vatRate*subtotal) de khong doi gi cho
+      // luong tao bao gia tay.
+      ...(row.excelLocked && row.vatAmount != null ? { vatAmount: row.vatAmount } : {}),
       costPrice: row.costPrice ?? null,
       // Goc VND (migration 169) - chi co y nghia o bao gia USD; gui kem de doi lai VND khong troi do.
       costPriceVnd: row.costPriceVnd ?? null,
@@ -3176,6 +3277,7 @@ export function QuoteWorkspaceModal({
         totalAmount: undefined,
         amountAfterDiscount: undefined,
         vatAmount: undefined,
+        excelLocked: false,
       };
       const next = [...prev.slice(0, index + 1), clone, ...prev.slice(index + 1)];
       if (quote) void persistQuote({ items: next }, { silent: true });
@@ -4815,6 +4917,11 @@ export function QuoteWorkspaceModal({
       ...(draftRecipientFields.sellerPhone ? { sellerPhone: draftRecipientFields.sellerPhone } : {}),
       ...(draftRecipientFields.sellerEmail ? { sellerEmail: draftRecipientFields.sellerEmail } : {}),
         ...(draftPrintLayoutPrefs ? { printLayoutPrefs: draftPrintLayoutPrefs } : {}),
+        // Snapshot wizard "Import Báo Giá Excel" (CHI khi tao tu wizard do) -
+        // noi bo rieng (sheet IN/TONG HOP/EU), 3 tab chi tiet bao gia doc lai
+        // field nay (QuoteDetailPage) - KHONG bao gio doc o QuoteDocumentRenderer
+        // (ban khach/public/PDF).
+        ...(initialImportSnapshot ? { excelImport: initialImportSnapshot } : {}),
         // Field noi bo rieng cho luong "Yeu cau ho tro bao gia" - KHONG phai
         // customBlocks (customBlocks la du lieu hien cho khach qua public
         // link/PDF) - luu truc tiep vao `data` (JSONB schema-less, khong can
@@ -6017,6 +6124,12 @@ export function QuoteWorkspaceModal({
   const summaryCostTotal = liveCommercialSummary.hasCostData ? liveCommercialSummary.costTotal : (quote?.costTotal || 0);
   const summaryNetRevenue = liveCommercialSummary.hasRows ? liveCommercialSummary.netRevenue : (quote?.netRevenue || 0);
   const summaryTotalAmount = summaryNetRevenue;
+  // "Khach thanh toan (da gom VAT)" - rieng voi summaryTotalAmount ("Gia
+  // khach sau CK") la truoc VAT. Them theo yeu cau thuc te: bao gia Import
+  // Excel o giai doan Presale (stage!=='pricing'/'review') khong hien khoi
+  // "Tong hop thuong mai" nen khong co cho nao thay so da gom VAT, de nguoi
+  // dung tuong he thong thieu/sai so voi "TONG THANH TOAN" trong Excel goc.
+  const summaryTotalAmountWithVat = liveCommercialSummary.hasRows ? liveCommercialSummary.totalAmount : (quote?.totalAmount || 0);
   const summaryGrossProfit = liveCommercialSummary.hasCostData ? liveCommercialSummary.grossProfit : (quote?.grossProfit ?? null);
   const summaryGrossMarginPercent = liveCommercialSummary.hasCostData ? liveCommercialSummary.grossMarginPercent : (quote?.grossMarginPercent ?? null);
   const summaryRatePercent = liveCommercialSummary.hasCostData ? liveCommercialSummary.ratePercent : (summaryNetRevenue > 0 ? ((summaryNetRevenue - summaryCostTotal) / summaryNetRevenue) * 100 : null);
@@ -7542,7 +7655,7 @@ export function QuoteWorkspaceModal({
                             </td>
                             <td className="qc-cell-money qc-cell-qty" data-label="SL">
                               {editableTechnicalCells ? (
-                                <input type="number" className="qc-cell-input qc-cell-input-money" value={item.quantity} onChange={e => updateRow(index, { quantity: Math.max(0, Number(e.target.value) || 0), discountAmount: undefined, costTotal: undefined, totalAmount: undefined })} />
+                                <input type="number" className="qc-cell-input qc-cell-input-money" value={item.quantity} onChange={e => updateRow(index, { quantity: Math.max(0, Number(e.target.value) || 0), discountAmount: undefined, costTotal: undefined, totalAmount: undefined, excelLocked: false, vatAmount: undefined })} />
                               ) : item.quantity}
                             </td>
                             <td className={`qc-cell-money qc-cell-cost ${!item.costNotApplicable && item.costPrice == null ? 'qc-cell-cost-missing' : ''}`} data-label="Giá vốn/ĐV" title={!editableTechnicalCells && costViewAllowed ? 'Presale đã chốt — chỉ đọc' : undefined}>
@@ -7574,6 +7687,22 @@ export function QuoteWorkspaceModal({
                                 </span>
                                 {renderFillDownIcon(index, 'costPrice')}
                               </span>
+                              {editableTechnicalCells && !item.costNotApplicable && item.costPrice == null && excelInSheetRows.length > 0 ? (
+                                <select
+                                  className="qc-cell-input"
+                                  style={{ marginTop: 4, fontSize: 11 }}
+                                  value=""
+                                  title="Chọn lại dòng giá vốn tương ứng từ sheet IN của file Excel đã import"
+                                  onChange={e => handlePickCostFromInSheet(index, Number(e.target.value))}
+                                >
+                                  <option value="-1">— Chọn giá vốn từ sheet IN —</option>
+                                  {excelInSheetRows.map((row, i) => (
+                                    <option key={i} value={i}>
+                                      {row.stt ? `${row.stt} · ` : ''}{(row.description || '').slice(0, 40)} ({row.unitPrice != null ? formatMoney(row.unitPrice) : '—'})
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : null}
                             </td>
                             <td className="qc-cell-money qc-cell-cost" data-label="Cost tổng">
                               {!costViewAllowed ? <span className="qc-row-sub">Không có quyền xem</span> : item.costNotApplicable ? '—' : costTotal != null ? formatMoney(costTotal) : '—'}
@@ -7708,7 +7837,7 @@ export function QuoteWorkspaceModal({
                                     className="qc-cell-input qc-cell-input-money"
                                     aria-label={`VAT hạng mục ${index + 1}`}
                                     value={item.vatRate ?? 0}
-                                    onChange={e => updateRow(index, { vatRate: Math.min(100, Math.max(0, Number(e.target.value) || 0)), vatAmount: undefined })}
+                                    onChange={e => updateRow(index, { vatRate: Math.min(100, Math.max(0, Number(e.target.value) || 0)), vatAmount: undefined, excelLocked: false })}
                                   />
                                   <span className="qc-percent-input-suffix">%</span>
                                 </span>
@@ -7952,6 +8081,10 @@ export function QuoteWorkspaceModal({
                 <div>
                   <span className="qc-workspace-info-label">Giá khách sau CK</span>
                   <strong>{formatMoney(summaryTotalAmount)}</strong>
+                </div>
+                <div>
+                  <span className="qc-workspace-info-label">Khách thanh toán (đã gồm VAT)</span>
+                  <strong>{formatMoney(summaryTotalAmountWithVat)}</strong>
                 </div>
                 <div>
                   <span className="qc-workspace-info-label">Lợi nhuận gộp</span>
@@ -8874,6 +9007,7 @@ export function QuoteWorkspaceModal({
               })()}
             </div>
             ) : null}
+            {quote?.data?.excelImport ? <ExcelImportSnapshotCard snapshot={quote.data.excelImport as QuoteExcelImportSnapshot} /> : null}
           </aside>
         </div>
 

@@ -243,6 +243,13 @@ export interface QuoteItem {
   subtotalAmount?: number;
   vatAmount?: number;
   totalAmount?: number;
+  /** true = vatAmount la gia tri LITERAL lay tu Excel luc Import (khac voi
+   * ty le vatRate*subtotal tinh lai - Excel co the da lam tron san, vd
+   * CG-EU lam tron VAT ve boi so 1000). Chi dung o buoc TAO quote tu Import
+   * Excel de khop CHINH XAC Excel goc khi Sale chua sua gi; bi xoa (false)
+   * ngay khi Sale sua bat ky truong anh huong toi VAT (unitPrice/quantity/
+   * discount/vatRate) de quay lai cong thuc tinh lai binh thuong. */
+  excelLocked?: boolean;
   sortOrder?: number;
   children?: QuoteItem[];
   /** Danh mục dịch vụ: truy vết + snapshot USD/VND/tỷ giá đông cứng lúc chọn dịch vụ. */
@@ -687,4 +694,106 @@ export interface UpdateQuoteInput {
   /** "Gia da gom VAT" (migration 204) - KHONG can gui kem items (chi doi
    * cach dien giai unitPrice, khong rescale gi ca - khac han currency). */
   priceMode?: 'exclusive' | 'inclusive';
+}
+
+/** Snapshot ket qua wizard "Import Báo Giá Excel" (2026-12-03) - tra ve tu
+ * ImportQuoteExcelWizard.tsx sau khi nguoi dung chon sheet + xac nhan link
+ * CRM, dua vao QuoteWorkspaceModal (initialImportSnapshot) de dien san form
+ * tao moi. Luu lai NGUYEN VEN vao data.excelImport luc tao de 3 tab noi bo
+ * (IN/TONG HOP/EU) doc lai - KHONG bao gio doc field nay tu
+ * QuoteDocumentRenderer.tsx (public/PDF). */
+export interface QuoteExcelImportSnapshot {
+  fileUrl: string | null;
+  fileHash: string;
+  fileName: string;
+  sheet: string;
+  meta: {
+    issuer_name?: string;
+    issuer_address?: string;
+    issuer_email?: string;
+    issuer_phone?: string;
+    issuer_website?: string;
+    customer_name?: string;
+    customer_address?: string;
+    quote_number?: string;
+    quote_date?: string;
+  };
+  items: Array<{
+    stt?: string | null;
+    sku?: string | null;
+    description: string;
+    unit?: string | null;
+    warrantyScope?: string | null;
+    quantity: number;
+    unitPrice: number | null;
+    vatRate: number | null;
+    subtotalAmount?: number | null;
+    /** So tien VAT GHI SAN trong Excel (co the da lam tron theo cach rieng
+     * cua file, KHAC voi vatRate*subtotal tinh lai) - dung de khop CHINH XAC
+     * Excel goc khi tao quote (xem QuoteItem.excelLocked). */
+    vatAmount?: number | null;
+    costPrice?: number | null;
+    costMatchMethod?: string | null;
+    warnings: string[];
+  }>;
+  /** Suy ra tu tieu de cot thuc te cua sheet gui khach duoc chon ("Don gia"
+   * truoc VAT vs "Don gia sau thue") - KHONG hardcode, co the khac nhau giua
+   * cac file Excel khac nhau. */
+  priceMode?: 'exclusive' | 'inclusive';
+  logoUrl?: string | null;
+  issuerCompanyId?: string;
+  dealId?: string;
+  contactId?: string;
+  technicalOwnerId?: string;
+  quoteOwnerId?: string;
+  warnings: Array<{ sheet: string | null; row: number | null; message: string; level: string }>;
+  rawSnapshot: {
+    in: { sheet: string; rows: unknown[][] };
+    tongHop: { sheet: string; rows: unknown[][] };
+    eu: { sheet: string; rows: unknown[][] };
+  };
+  /** Bang nghiep vu day du cot (STT/Solution/Don gia/VAT/Markup/Margin...)
+   * cho 3 tab noi bo IN/TONG HOP/EU - thay the rawSnapshot tho khi render UI. */
+  businessSheets?: {
+    in: Array<{
+      stt: string | null; solution: string | null; vendor: string | null; partNumber: string | null;
+      description: string; quantity: number | null; unitPrice: number | null; subtotalAmount: number | null;
+      vatAmount: number | null; unitPriceAfterVat: number | null; totalAfterVat: number | null;
+    }>;
+    tongHop: Array<{
+      stt: string | null; solution: string | null; description: string;
+      inputWtVat: number | null; inputIncludedVat: number | null; enduserWtVat: number | null;
+      enduserIncludedVat: number | null; rate: number | null; income: number | null; margin: number | null;
+      pctVsEstimate: number | null;
+    }>;
+    eu: Array<{
+      stt: string | null; partNumber: string | null; description: string; quantity: number | null;
+      unitPrice: number | null; subtotalAmount: number | null; vatAmount: number | null;
+      unitPriceAfterVat: number | null; totalAfterVat: number | null; rate: number | null;
+    }>;
+  };
+  /** Grid GENERIC (moi cell Excel, khong loc/hardcode cot nao) cho 3 sheet
+   * IN/TONG HOP/EU - dung de HIEN THI DOI CHIEU voi Excel goc tren trang chi
+   * tiet (/all-platform/quotes/[id]), TACH BIET voi businessSheets (van giu
+   * nguyen, dang duoc QuoteWorkspaceModal.tsx dung that cho picker "chon gia
+   * von tu sheet IN" - KHONG duoc xoa/doi shape). File them cot moi se tu
+   * hien ra o day vi khong co danh sach field cung nao. */
+  fullSheets?: {
+    in: ExcelGenericGrid;
+    tongHop: ExcelGenericGrid;
+    eu: ExcelGenericGrid;
+  };
+}
+
+export interface ExcelGenericGridCell {
+  value: string | number | null;
+  format: 'text' | 'number' | 'money' | 'percent' | 'date';
+  rowSpan: number;
+  colSpan: number;
+  hyperlink?: string | null;
+}
+
+export interface ExcelGenericGrid {
+  rows: ExcelGenericGridCell[][];
+  columnCount: number;
 }

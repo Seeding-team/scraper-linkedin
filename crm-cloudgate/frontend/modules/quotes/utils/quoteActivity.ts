@@ -12,6 +12,7 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   version_reason: 'Ghi lý do tạo phiên bản',
   approved_with_exception: 'đã phê duyệt ngoại lệ',
   auto_approved_by_rule_engine: 'Tự động duyệt bởi Rule Engine',
+  excel_imported: 'Import báo giá từ Excel',
 };
 
 export const PROCESSING_STAGE_LABELS: Record<string, string> = {

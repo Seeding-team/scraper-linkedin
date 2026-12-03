@@ -1119,7 +1119,10 @@ def _enrich_bundle_catalog_quote_items(items: list[dict], currency: str = "VND",
     return enriched
 
 
-def _flatten_computed_items(raw_items: list[dict], currency: str = "VND", price_mode: str = "exclusive") -> tuple[list[dict], float, float, float]:
+def _flatten_computed_items(
+    raw_items: list[dict], currency: str = "VND", price_mode: str = "exclusive",
+    allow_vat_amount_override: bool = False,
+) -> tuple[list[dict], float, float, float]:
     flattened: list[dict] = []
     subtotal = 0.0
     vat = 0.0
@@ -1144,6 +1147,11 @@ def _flatten_computed_items(raw_items: list[dict], currency: str = "VND", price_
         vat_rate = _validate_percent(item.get("vat_rate"), "vat_rate")
         raw_discount_amount = item.get("discount_amount") if item.get("discount_amount") is not None else item.get("discountAmount")
         discount_type = item.get("discount_type") or item.get("discountType")
+        # vat_amount override (import Excel - gia tri VAT lam tron tay co san
+        # trong file, KHONG phai tinh lai tu % - xem Import Bao Gia Excel):
+        # CHI tin khi allow_vat_amount_override=True (quote co data.excelImport),
+        # KHONG duoc tin field nay tu BAT KY request nao khac - neu khong 1
+        # request thu cong co the ap vat_amount tuy y cho quote thuong.
         raw_vat_amount = item.get("vat_amount") if item.get("vat_amount") is not None else item.get("vatAmount")
         item_subtotal, item_discount, item_after_discount, item_vat, item_total = _calculate_item(
             float(item.get("quantity") or 0),
@@ -1156,7 +1164,7 @@ def _flatten_computed_items(raw_items: list[dict], currency: str = "VND", price_
             ),
             discount_amount=float(raw_discount_amount) if raw_discount_amount is not None else None,
             discount_type=discount_type,
-            vat_amount=float(raw_vat_amount) if raw_vat_amount is not None else None,
+            vat_amount=float(raw_vat_amount) if (allow_vat_amount_override and raw_vat_amount is not None) else None,
             price_mode=price_mode,
         )
         row = {
@@ -1782,6 +1790,41 @@ def get_quote(quote_id: str, include_deleted: bool = False) -> dict:
     return _row_to_quote(_apply_default_phone_access(row), _quote_items(quote_id))
 
 
+def refresh_excel_full_sheets(quote_id: str) -> dict:
+    """Khoi phuc du lieu day du 3 sheet IN/TONG HOP/EU (fullSheets, co che
+    generic 2026-12-03) cho bao gia import Excel TU TRUOC khi co co che nay
+    (hoac fullSheets cu/thieu). CHI ghi de data.excelImport.fullSheets - KHONG
+    dong cham items/gia/stage/version/approval cua quote (khac han
+    update_quote, vo tinh di qua toan bo logic tinh lai/RPC neu dung nham ham
+    do o day)."""
+    import httpx
+
+    from .quote_excel_import_service import QuoteExcelImportError, reparse_full_sheets
+
+    quote = get_quote(quote_id)
+    excel_import = (quote.get("data") or {}).get("excelImport")
+    if not excel_import:
+        raise ValueError("Báo giá này không phải được tạo từ Import Excel.")
+    file_url = excel_import.get("fileUrl")
+    if not file_url:
+        raise ValueError("Không còn file Excel gốc để khôi phục (có thể đã bị xoá khỏi Storage).")
+
+    resp = httpx.get(file_url, timeout=30.0)
+    resp.raise_for_status()
+    try:
+        full_sheets = reparse_full_sheets(resp.content)
+    except QuoteExcelImportError as exc:
+        raise ValueError(f"Không đọc lại được file Excel gốc: {exc}") from exc
+
+    supabase: Client = get_supabase_client()
+    new_data = dict(quote.get("data") or {})
+    new_excel_import = dict(new_data.get("excelImport") or {})
+    new_excel_import["fullSheets"] = full_sheets
+    new_data["excelImport"] = new_excel_import
+    supabase.table(QUOTES_TABLE).update({"data": new_data}).eq("id", quote_id).eq("instance", _crm_instance()).execute()
+    return get_quote(quote_id)
+
+
 def get_access_suggestions(quote_id: str) -> list[dict]:
     """Goi y Email/SDT cho "Giới hạn theo Email/SĐT" (man Thong tin phat
     hanh) - lay THAT tu CRM thay vi Sale phai go tay: khach hang cua bao
@@ -2253,7 +2296,9 @@ def create_quote(payload: dict, created_by: str | None) -> dict:
         subtotal, vat, total = _calculate_villa_totals(data.get("solutionItems") or [])
         items_to_insert: list[dict] = []
     else:
-        items_to_insert, subtotal, vat, total = _flatten_computed_items(raw_items, currency, price_mode)
+        items_to_insert, subtotal, vat, total = _flatten_computed_items(
+            raw_items, currency, price_mode, allow_vat_amount_override=bool(data.get("excelImport")),
+        )
         overall_disc = _to_decimal(0)
         if data.get("overallDiscountType") == "amount" or (data.get("overallDiscountAmount") is not None and float(data.get("overallDiscountAmount") or 0) > 0):
             overall_disc = min(_to_decimal(subtotal), _to_decimal(data.get("overallDiscountAmount") or 0))
@@ -2377,6 +2422,24 @@ def create_quote(payload: dict, created_by: str | None) -> dict:
     supabase.table("quote_activity_log").insert({
         "quote_id": quote_row["id"], "actor_id": created_by, "action": "created", "changes": None,
     }).execute()
+
+    excel_import = (quote_row.get("data") or {}).get("excelImport")
+    if excel_import:
+        # Tan dung bang activity log hien co (KHONG them bang moi) - ghi
+        # nguoi import, ten file goc, sheet duoc chon, version luc import
+        # (2026-12-03, feedback: can truy vet duoc Import Excel giong cac
+        # action khac created/approved/...).
+        supabase.table("quote_activity_log").insert({
+            "quote_id": quote_row["id"],
+            "actor_id": created_by,
+            "action": "excel_imported",
+            "changes": {
+                "fileName": excel_import.get("fileName"),
+                "fileHash": excel_import.get("fileHash"),
+                "sheet": excel_import.get("sheet"),
+                "versionNumber": quote_row.get("version_number") or 1,
+            },
+        }).execute()
 
     if quote_row.get("deal_id"):
         # Chua duyet -> chi gan FK quote_id de Deal card thay ngay bao gia "Chua
@@ -2507,6 +2570,7 @@ def _sync_computed_item_discounts_and_totals(
     quote_data: dict | None = None,
     overall_discount_pct: float | None = None,
     price_mode: str = "exclusive",
+    allow_vat_amount_override: bool = False,
 ) -> None:
     """RPC quote_update (SQL) tính discount_amount = ROUND(subtotal * discount_percent / 100).
     Khi người dùng nhập giảm giá bằng số tiền cố định (VNĐ/USD) hoặc có giảm giá toàn báo giá,
@@ -2522,7 +2586,9 @@ def _sync_computed_item_discounts_and_totals(
     chi la 1 nguyen nhan KHAC co the cung lam has_fixed_diff=True)."""
     if not rpc_items:
         return
-    computed_flat, calc_sub, calc_vat, calc_tot = _flatten_computed_items(rpc_items, effective_currency, price_mode)
+    computed_flat, calc_sub, calc_vat, calc_tot = _flatten_computed_items(
+        rpc_items, effective_currency, price_mode, allow_vat_amount_override=allow_vat_amount_override,
+    )
     has_fixed_diff = price_mode == "inclusive"
     for comp_row in computed_flat:
         if comp_row.get("row_type") == "section":
@@ -2594,6 +2660,11 @@ def update_quote(quote_id: str, payload: dict, actor_id: str | None) -> dict:
     supabase: Client = get_supabase_client()
     _normalize_optional_uuid_fields(payload, ("issuer_company_id", "project_id", "quote_form_id"))
     _normalize_quote_item_uuid_fields(payload.get("items"))
+    # vat_amount override (Import Excel) chi tin khi quote nay THAT SU la quote
+    # import (data.excelImport), khong phai moi request update deu duoc tin.
+    allow_vat_override = bool((current_quote.get("data") or {}).get("excelImport")) or bool(
+        (payload.get("data") or {}).get("excelImport")
+    )
     # Villa keeps its commercial rows in data.solutionItems, not quote_items.
     # quote_update is shared and recomputes totals from p_items, therefore a
     # metadata-only Villa save would otherwise persist 0 when p_items is empty.
@@ -2654,14 +2725,18 @@ def update_quote(quote_id: str, payload: dict, actor_id: str | None) -> dict:
             payload.get("data"),
             payload.get("overall_discount_percent"),
             effective_price_mode,
+            allow_vat_amount_override=allow_vat_override,
         )
-    elif effective_price_mode == "inclusive":
+    elif effective_price_mode == "inclusive" or allow_vat_override:
         # Quote THUONG (khong phai villa) o "inclusive" mode - RPC quote_update
         # (SQL) khong biet tach VAT ngay ca khi chi luu nhap (khong approve),
         # nen van phai chay pass Python nay o day thay vi doi toi luc duyet
         # (khac voi standard-exclusive, von CHAP NHAN de RPC tinh tam, chi
         # dung lai dung o luc duyet - inclusive thi SAI tu luc nhap, khong
         # the doi, Sale se thay so sai NGAY khi luu nhap neu khong sua o day).
+        # allow_vat_override (Import Excel): vat_amount literal KHONG duoc de
+        # RPC SQL tinh lai tu % roi doi den luc duyet moi sua - phai dung ngay
+        # luc luu Draft, neu khong Sale se thay so sai tam thoi giua 2 lan luu.
         _sync_computed_item_discounts_and_totals(
             quote_id,
             rpc_items,
@@ -2669,6 +2744,7 @@ def update_quote(quote_id: str, payload: dict, actor_id: str | None) -> dict:
             payload.get("data"),
             payload.get("overall_discount_percent"),
             effective_price_mode,
+            allow_vat_amount_override=allow_vat_override,
         )
 
     # Du an + SLA due date (migration 097) - CHUA nam trong RPC quote_update
@@ -2918,6 +2994,9 @@ def update_and_approve_quote(quote_id: str, payload: dict, actor_id: str | None)
     current_quote = _ensure_quote_in_instance(quote_id)
     _normalize_optional_uuid_fields(payload, ("issuer_company_id", "project_id", "quote_form_id"))
     _normalize_quote_item_uuid_fields(payload.get("items"))
+    allow_vat_override = bool((current_quote.get("data") or {}).get("excelImport")) or bool(
+        (payload.get("data") or {}).get("excelImport")
+    )
     supabase: Client = get_supabase_client()
     items = payload.get("items")
     items_changed = items is not None
@@ -2959,6 +3038,7 @@ def update_and_approve_quote(quote_id: str, payload: dict, actor_id: str | None)
             payload.get("data"),
             payload.get("overall_discount_percent"),
             effective_price_mode,
+            allow_vat_amount_override=allow_vat_override,
         )
     quote = get_quote(quote_id)
     if quote.get("dealId"):

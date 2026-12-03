@@ -508,6 +508,43 @@ export class SeedingQuoteRepository implements QuoteRepository {
     });
   }
 
+  async parseExcelImport(file: File, customerId?: string | null): Promise<any> {
+    const form = new FormData();
+    form.append('file', file);
+    if (customerId) form.append('customer_id', customerId);
+    const headers: Record<string, string> = {};
+    if (API_KEY) headers['X-API-Key'] = API_KEY;
+    const res = await fetch(`${API_BASE_URL}/api/all-platform/quotes/import-excel/parse`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: form,
+    });
+    const body = (await res.json()) as ApiResponse<any> & { detail?: string };
+    if (!res.ok) {
+      if (res.status === 401) { handleSessionExpired(); throw new Error(SESSION_EXPIRED_MESSAGE); }
+      throw new Error(body.detail || body.message || `Lỗi import Excel (${res.status})`);
+    }
+    if (body.success === false) throw new Error(body.message || 'Import Excel thất bại');
+    return body.data;
+  }
+
+  async refreshExcelFullSheets(quoteId: string): Promise<Quote> {
+    return apiFetch<Quote>(`/api/all-platform/quotes/${quoteId}/import-excel/refresh-full-sheets`, { method: 'POST' });
+  }
+
+  async cleanupExcelImportFiles(urls: string[]): Promise<void> {
+    if (urls.length === 0) return;
+    try {
+      await apiFetch('/api/all-platform/quotes/import-excel/cleanup', {
+        method: 'POST',
+        body: JSON.stringify({ urls }),
+      });
+    } catch {
+      // Best-effort - khong throw, chi don rac Storage.
+    }
+  }
+
   async getIssuerCompanies(includeInactive = false): Promise<IssuerCompany[]> {
     return apiFetch<IssuerCompany[]>(
       `/api/all-platform/quotes/issuer-companies${includeInactive ? '?include_inactive=true' : ''}`
