@@ -133,6 +133,13 @@ class QuoteItemInput(BaseModel):
     discount_percent: float = Field(default=0, ge=0, le=100)
     discount_amount: Optional[float] = Field(default=None, ge=0)
     vat_rate: float = Field(default=0, ge=0, le=100)
+    # VAT literal tu Excel Import (xem allow_vat_amount_override trong
+    # supabase_quote_service.py) - CANH BAO: neu khong khai bao o day, Pydantic
+    # se AM THAM bo field nay (y het bug row_type/price_book_item_id/billing_cycle
+    # da ghi o tren) - FE co gui dung (SeedingQuoteRepository.ts toQuoteItemPayload)
+    # nhung se bi xoa truoc khi toi create_quote/update_quote, lam mat gia tri VAT
+    # goc tu Excel va quay lai tinh theo % moi lan Luu.
+    vat_amount: Optional[float] = Field(default=None, ge=0)
     children: list["QuoteItemInput"] = Field(default_factory=list)
     # Danh mục dịch vụ: truy vết + snapshot USD/VND/tỷ giá tại thời điểm chọn dịch vụ.
     # Đông cứng ngay khi tạo/sửa báo giá - sửa catalog sau này không ảnh hưởng số liệu cũ.

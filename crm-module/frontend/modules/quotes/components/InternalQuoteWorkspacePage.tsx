@@ -857,6 +857,7 @@ export function InternalQuoteWorkspacePage({ quoteId }: Props) {
           }}
         />
       )}
+
     </main>
   );
 }

@@ -72,6 +72,10 @@ type QuoteItemPayload = {
   discount_percent: number;
   discount_amount?: number | null;
   vat_rate: number;
+  /** Chi gui khi item.excelLocked (xem QuoteItem.excelLocked trong types/index.ts) -
+   * gia tri VAT literal lay tu Excel luc Import, BE chi tin khi quote co
+   * data.excelImport (xem allow_vat_amount_override trong supabase_quote_service.py). */
+  vat_amount?: number;
   children: QuoteItemPayload[];
   catalog_item_id?: string | null;
   bundle_snapshot?: unknown | null;
@@ -246,6 +250,7 @@ function toQuoteItemPayload(item: NonNullable<CreateQuoteInput['items']>[number]
     discount_percent: item.discountPercent ?? 0,
     discount_amount: item.discountAmount ?? null,
     vat_rate: item.vatRate,
+    ...(item.excelLocked && item.vatAmount != null ? { vat_amount: item.vatAmount } : {}),
     children: (item.children || []).map(toQuoteItemPayload),
     catalog_item_id: optionalUuid(item.catalogItemId),
     bundle_snapshot: item.bundleSnapshot ?? null,

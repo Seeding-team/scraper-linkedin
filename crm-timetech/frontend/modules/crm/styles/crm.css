@@ -9820,6 +9820,12 @@
   gap: 0.5rem;
 }
 
+.crm-customer-drawer-footer-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
 .crm-customer-drawer-footer-row {
   display: flex;
   align-items: center;

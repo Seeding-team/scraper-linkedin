@@ -1267,7 +1267,7 @@ export function QuoteDocumentRenderer({
               {sellerContactRows.length || editableRecipient ? (
                 <div>
                   <div className="sheet-party-header">
-                    <h3>Người liên hệ</h3>
+                    <h3>Thông tin người báo giá</h3>
                     {editableRecipient ? (
                       <button
                         type="button"

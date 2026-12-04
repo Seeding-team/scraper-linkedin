@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
 import { API_BASE_URL, API_KEY } from '@/lib/env';
 import { useBodyScrollLock } from '@/hooks/useBodyScrollLock';
 import { usersService, type QuoteBusinessRoleUser } from '@/services/all-platform.service';
@@ -209,6 +210,13 @@ export function CustomerAddDrawer({
   const [activeAnchor, setActiveAnchor] = useState<AnchorKey>('crm');
   const [splitMenuOpen, setSplitMenuOpen] = useState(false);
   const [splitMenuPos, setSplitMenuPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
+  // "Nguoi phu trach" la truong required AN (khong co dau *) nhung banner loi
+  // chung lai nam tren DAU body, con validateAll() scroll xuong section 4 -
+  // banner bi cuon ra ngoai man hinh, nguoi dung thay "bam nut khong co gi xay
+  // ra" (bug thuc te nguoi dung bao: dien het cac truong co dau * van khong
+  // tao duoc, khong thay loi). Them canh bao INLINE ngay canh field de khong
+  // phu thuoc banner co dang nam trong vung nhin hay khong.
+  const [ownerFieldError, setOwnerFieldError] = useState(false);
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const crmSectionRef = useRef<HTMLElement>(null);
@@ -264,6 +272,7 @@ export function CustomerAddDrawer({
 
     setManage(emptyManage());
     setError('');
+    setOwnerFieldError(false);
     setSaving('');
     setActiveAnchor('crm');
     setSplitMenuOpen(false);
@@ -359,6 +368,7 @@ export function CustomerAddDrawer({
     setContact(current => ({ ...current, [key]: value }));
   }
   function setManageField<K extends keyof ManageForm>(key: K, value: ManageForm[K]) {
+    if (key === 'ownerId' && value) setOwnerFieldError(false);
     setManage(current => ({ ...current, [key]: value }));
   }
 
@@ -380,6 +390,15 @@ export function CustomerAddDrawer({
     if (!company.customerName.trim()) return 'Vui lòng nhập tên doanh nghiệp.';
     return null;
   }
+  /** Nut "Tao khach hang"/"+ them Contact" tung chi bi `disabled` am tham khi
+   * chon trang thai "Dang ban" (title hover-only, de bi bo qua) - nguoi dung
+   * thuc te tu chon "Dang ban" nhung khong hieu sao nut bi khoa, tuong la bug.
+   * Doi sang KHONG disabled nua (van bam duoc) + toast do ngay khi bam, cong
+   * them toast ngay luc chon the trang thai de bao truoc. */
+  function notifyFollowingRequiresDeal() {
+    toast.error('Trạng thái "Đang bán" bắt buộc tạo kèm Deal — bấm "Tạo khách hàng & tạo Deal", hoặc đổi lại trạng thái "Tiềm năng"/"Đã mua" ở bước 4 nếu chỉ muốn tạo khách hàng.');
+  }
+
   function validateStep4ForFollowing(): string | null {
     if (!isFollowing) return null;
     if (!manage.nextStep.trim()) return 'Vui lòng nhập "Sale cần làm gì tiếp" khi trạng thái là Đang bán.';
@@ -400,9 +419,11 @@ export function CustomerAddDrawer({
     }
     if (canPickOwner && !manage.ownerId) {
       setError('Vui lòng chọn người phụ trách thuộc nhóm Sale/Presale.');
+      setOwnerFieldError(true);
       manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return false;
     }
+    setOwnerFieldError(false);
     const manageErr = validateStep4ForFollowing();
     if (manageErr) {
       setError(manageErr);
@@ -766,7 +787,7 @@ export function CustomerAddDrawer({
             <p className="crm-form-title">4. Phụ trách &amp; trạng thái</p>
             <div className="crm-form-grid">
               {canPickOwner ? (
-                <Field label="Người phụ trách">
+                <Field label="Người phụ trách" required>
                   <SearchableSelect
                     value={manage.ownerId}
                     onChange={value => setManageField('ownerId', value)}
@@ -774,6 +795,7 @@ export function CustomerAddDrawer({
                     placeholder="-- Chọn Sale/Presale --"
                     hideClearOption
                   />
+                  {ownerFieldError ? <p className="crm-small crm-error">Vui lòng chọn người phụ trách trước khi tạo khách hàng.</p> : null}
                 </Field>
               ) : null}
               <Field label="Sale manager">
@@ -793,7 +815,10 @@ export function CustomerAddDrawer({
                   key={option.value}
                   type="button"
                   className={`crm-customer-status-card ${manage.status === option.value ? 'is-selected' : ''}`}
-                  onClick={() => setManageField('status', option.value)}
+                  onClick={() => {
+                    setManageField('status', option.value);
+                    if (option.value === 'following') notifyFollowingRequiresDeal();
+                  }}
                 >
                   <span className="crm-customer-status-card-title">{option.label}</span>
                   <span className="crm-customer-status-card-hint">{option.hint}</span>
@@ -837,6 +862,21 @@ export function CustomerAddDrawer({
         </div>
 
         <footer className="crm-drawer-footer crm-customer-drawer-footer crm-customer-drawer-footer--single-page">
+          {isFollowing ? (
+            // Note goc o step 4 (line ~824) bi bo lo vi footer luon dinh duoi man
+            // hinh con note do chi hien khi da cuon xuong toi do - nguoi dung
+            // cuon nguoc len bam nut van khong thay ly do nut "Tao khach hang"
+            // bi mo (bug thuc te: nguoi dung tu chon "Dang ban" nhung khong hieu
+            // sao nut tao thuong bi khoa). Lap lai canh bao NGAY TRONG footer +
+            // nut tat nhanh de khong phai cuon lai.
+            <p className="crm-customer-drawer-footer-note crm-error">
+              Trạng thái &quot;Đang bán&quot; bắt buộc tạo kèm Deal — bấm &quot;Tạo khách hàng &amp; tạo Deal&quot;, hoặc{' '}
+              <button type="button" className="crm-link-button" onClick={() => setManageField('status', 'new_lead')}>
+                đổi lại trạng thái &quot;Tiềm năng&quot;
+              </button>{' '}
+              nếu chỉ muốn tạo khách hàng.
+            </p>
+          ) : null}
           <div className="crm-customer-drawer-footer-row">
             <button type="button" className="crm-cancel-button" onClick={onClose} disabled={saving !== ''}>
               Hủy
@@ -845,9 +885,9 @@ export function CustomerAddDrawer({
               <button
                 type="button"
                 className="crm-save-button crm-customer-split-button-main"
-                disabled={isFollowing || saving !== ''}
+                disabled={saving !== ''}
                 title={isFollowing ? 'Trạng thái "Đang bán" bắt buộc tạo kèm Deal' : undefined}
-                onClick={() => void handleCreatePlain()}
+                onClick={() => (isFollowing ? notifyFollowingRequiresDeal() : void handleCreatePlain())}
               >
                 {saving === 'plain' ? <Loader2 className="crm-save-spinner" /> : null}
                 Tạo khách hàng
@@ -880,10 +920,11 @@ export function CustomerAddDrawer({
                         type="button"
                         role="menuitem"
                         className="crm-action-menu-item"
-                        disabled={isFollowing || saving !== ''}
+                        disabled={saving !== ''}
                         onClick={() => {
                           setSplitMenuOpen(false);
-                          void handleCreatePlain();
+                          if (isFollowing) notifyFollowingRequiresDeal();
+                          else void handleCreatePlain();
                         }}
                       >
                         Tạo khách hàng
@@ -892,10 +933,11 @@ export function CustomerAddDrawer({
                         type="button"
                         role="menuitem"
                         className="crm-action-menu-item"
-                        disabled={isFollowing || saving !== ''}
+                        disabled={saving !== ''}
                         onClick={() => {
                           setSplitMenuOpen(false);
-                          void handleCreateWithContact();
+                          if (isFollowing) notifyFollowingRequiresDeal();
+                          else void handleCreateWithContact();
                         }}
                       >
                         Tạo khách hàng &amp; thêm Contact
@@ -922,9 +964,9 @@ export function CustomerAddDrawer({
             <button
               type="button"
               className="crm-customer-drawer-shortcut"
-              disabled={isFollowing || saving !== ''}
+              disabled={saving !== ''}
               title={isFollowing ? 'Trạng thái "Đang bán" bắt buộc tạo kèm Deal' : undefined}
-              onClick={() => void handleCreateWithContact()}
+              onClick={() => (isFollowing ? notifyFollowingRequiresDeal() : void handleCreateWithContact())}
             >
               + Tạo &amp; thêm Contact
             </button>
