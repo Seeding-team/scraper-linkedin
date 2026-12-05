@@ -59,6 +59,7 @@ export interface ZaloCallModalProps {
   sourcePostId?: string | null;
   sourcePlatform?: string | null;
   initialMode?: "voice" | "video";
+  incomingSession?: ZaloDirectCallSession | null;
   onVoiceSendCustom?: (blob: Blob, durationSec?: number, filename?: string) => Promise<boolean>;
   onVoiceNoteSent?: () => void;
   onPhoneSaved?: (phone: string) => void;
@@ -91,6 +92,7 @@ export function ZaloCallModal({
   sourcePostId,
   sourcePlatform,
   initialMode = "voice",
+  incomingSession = null,
   onVoiceSendCustom,
   onVoiceNoteSent,
   onPhoneSaved,
@@ -172,6 +174,7 @@ export function ZaloCallModal({
   const isOpenRef = useRef<boolean>(open);
   const nextPlayTimeRef = useRef<number>(0);
   const terminalActionSentRef = useRef<Set<string>>(new Set());
+  const attachedInboundIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     activeCallSessionRef.current = activeCallSession;
@@ -542,6 +545,7 @@ export function ZaloCallModal({
       }
       setRecordedBlob(null);
       setRecordSec(0);
+      attachedInboundIdRef.current = null;
     }
   }, [open, releaseBrowserAudioHardware, recordedUrl, cancelOrEndActiveCallIfOpen]);
 
@@ -934,7 +938,8 @@ export function ZaloCallModal({
                 res.session.status === "cancelled" ||
                 res.session.status === "failed" ||
                 res.session.status === "privacy_blocked" ||
-                res.session.status === "rejected"
+                res.session.status === "rejected" ||
+                res.session.status === "busy"
               ) {
                 stopCallWsAndPolling();
                 if (callTimerRef.current) {
@@ -1034,6 +1039,31 @@ export function ZaloCallModal({
     },
     [accountId, selectedMicId, startLocalVideoCapture, stopCallWsAndPolling],
   );
+
+  // ── Tự động gắn vào phiên Cuộc Gọi Đến (Inbound) ngay khi bấm Nghe máy ────
+  useEffect(() => {
+    if (!open || !incomingSession) return;
+    if (attachedInboundIdRef.current === incomingSession.session_id) return;
+    attachedInboundIdRef.current = incomingSession.session_id;
+    terminalActionSentRef.current.delete(incomingSession.session_id);
+
+    const mode: "voice" | "video" =
+      incomingSession.call_type === 2 || incomingSession.call_type === 3 ? "video" : "voice";
+    setCallMode(mode);
+    setActiveCallSession(incomingSession);
+    activeCallSessionRef.current = incomingSession;
+    setCallLaunched(true);
+    setCallElapsedSec(0);
+    setIsCallMuted(false);
+    setIsCamMuted(false);
+    setCameraError(null);
+
+    void releaseBrowserAudioHardware().then(() => {
+      if (isOpenRef.current) {
+        void connectDirectCallAudioGateway(incomingSession);
+      }
+    });
+  }, [open, incomingSession, connectDirectCallAudioGateway, releaseBrowserAudioHardware]);
 
   // ── Kích hoạt Gọi Trực Tiếp Trên Web CRM Qua Zalo VoIP Engine (Hướng 3) ────
   const handleStartDirectZaloCall = async (mode: "voice" | "video") => {
@@ -1612,7 +1642,7 @@ export function ZaloCallModal({
 
           {/* ── 3. Cụm Nút Gọi Zalo Chính (Hướng 3 — Direct Web VoIP Engine) ── */}
           <div className="space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 gap-2.5">
               <button
                 type="button"
                 disabled={!canOpenZaloDirect || startingDirectCall}
@@ -1626,20 +1656,7 @@ export function ZaloCallModal({
                     : "Gọi Thoại Qua Zalo (Web)"}
                 </span>
               </button>
-
-              <button
-                type="button"
-                disabled={!canOpenZaloDirect || startingDirectCall}
-                onClick={() => void handleStartDirectZaloCall("video")}
-                className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] px-4 py-3 text-xs sm:text-sm font-bold text-white shadow-md shadow-emerald-600/20 transition cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
-              >
-                <Video className="h-4 w-4" />
-                <span>
-                  {startingDirectCall && callMode === "video"
-                    ? "Đang kết nối Video VoIP..."
-                    : "Video Call Qua Zalo (Web)"}
-                </span>
-              </button>
+              {/* Nút Video Call Qua Zalo (Web) đang tạm ẩn cho tới khi chính thức release */}
             </div>
 
             {/* ── Bảng Điều Khiển Web Softphone (ZCA VoIP 11300..11311 + UDP RTP) ── */}
@@ -1659,7 +1676,8 @@ export function ZaloCallModal({
                             : activeCallSession.status === "privacy_blocked"
                               ? "bg-rose-100 text-rose-800 border-rose-300"
                               : activeCallSession.status === "failed" ||
-                                  activeCallSession.status === "rejected"
+                                  activeCallSession.status === "rejected" ||
+                                  activeCallSession.status === "busy"
                                 ? "bg-amber-100 text-amber-800 border-amber-300"
                                 : "bg-slate-100 text-slate-700 border-slate-300",
                       )}
@@ -1689,6 +1707,8 @@ export function ZaloCallModal({
                         "Khách chặn cuộc gọi người lạ (chưa kết bạn)"}
                       {activeCallSession.status === "rejected" &&
                         "Cuộc gọi bị đối phương từ chối"}
+                      {activeCallSession.status === "busy" &&
+                        "Người nhận đang bận"}
                       {activeCallSession.status === "failed" &&
                         "Kênh VoIP bận hoặc không thể kết nối"}
                     </span>
