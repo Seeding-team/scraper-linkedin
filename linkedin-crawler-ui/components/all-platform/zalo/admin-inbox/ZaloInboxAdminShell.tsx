@@ -35,6 +35,10 @@ import { ZaloMessageSearchPanel } from "../centralized-shared/ZaloMessageSearchP
 import { ZaloForwardModal } from "../centralized-shared/ZaloForwardModal";
 import { ZaloCallModal } from "../centralized-shared/ZaloCallModal";
 import {
+  IncomingZaloCallBanner,
+  enrichIncomingCallWithConversation,
+} from "../centralized-shared/IncomingZaloCallBanner";
+import {
   normalizeStoredMessage,
   formatZaloAnySidebarPreview,
   formatBytes,
@@ -71,6 +75,8 @@ import {
   getZaloQuickReplies,
   createZaloQuickReply,
   deleteZaloQuickReply,
+  controlZaloDirectCall,
+  type ZaloDirectCallSession,
   type ZaloQuickReply,
 } from "@/services/zaloCrawlerService";
 import type { ZaloBroadcastTarget } from "@/types/zalo-api";
@@ -1042,6 +1048,52 @@ export function ZaloInboxAdminShell() {
   const [showSearchPanel, setShowSearchPanel] = useState(false);
   const [callModalOpen, setCallModalOpen] = useState(false);
   const [callModalMode, setCallModalMode] = useState<"voice" | "video">("voice");
+  const [acceptedInboundSession, setAcceptedInboundSession] = useState<ZaloDirectCallSession | null>(null);
+
+  const resolvedIncomingCall = useMemo(
+    () => enrichIncomingCallWithConversation(inbox.incomingCall, inbox.conversations),
+    [inbox.incomingCall, inbox.conversations],
+  );
+
+  const {
+    selectedAccountId: inboxAccountId,
+    setIncomingCall: setInboxIncomingCall,
+    showToast: showInboxToast,
+  } = inbox;
+
+  const handleAcceptIncomingCall = useCallback(
+    async (call: ZaloDirectCallSession) => {
+      const acc = inboxAccountId || call.account_id || "default";
+      try {
+        const res = await controlZaloDirectCall(call.session_id, "accept", "called", acc);
+        const sess = res?.session || { ...call, status: "connected" as const };
+        setInboxIncomingCall(null);
+        setAcceptedInboundSession(sess);
+        setCallModalMode(sess.call_type === 2 || sess.call_type === 3 ? "video" : "voice");
+        setCallModalOpen(true);
+      } catch (err) {
+        showInboxToast(
+          err instanceof Error ? `Không thể nhận cuộc gọi: ${err.message}` : "Không thể nhận cuộc gọi Zalo.",
+          false,
+        );
+      }
+    },
+    [inboxAccountId, setInboxIncomingCall, showInboxToast],
+  );
+
+  const handleRejectIncomingCall = useCallback(
+    async (call: ZaloDirectCallSession) => {
+      const acc = inboxAccountId || call.account_id || "default";
+      try {
+        await controlZaloDirectCall(call.session_id, "reject", "noanswer", acc);
+      } catch {
+        /* ignore network error when dismissing */
+      } finally {
+        setInboxIncomingCall(null);
+      }
+    },
+    [inboxAccountId, setInboxIncomingCall],
+  );
 
   // Tính toán hướng mở (bung xuống dưới hay lên trên) dựa trên khoảng cách THỰC TẾ tới đỉnh khung cuộn chatScrollRef
   const computeMenuOpenDown = (el: HTMLElement): boolean => {
@@ -4591,18 +4643,29 @@ export function ZaloInboxAdminShell() {
         onClose={() => setForwardingMessage(null)}
       />
 
+      <IncomingZaloCallBanner
+        incomingCall={resolvedIncomingCall}
+        accountLabel={accountLabel}
+        onAccept={handleAcceptIncomingCall}
+        onReject={handleRejectIncomingCall}
+      />
+
       <ZaloCallModal
         open={callModalOpen}
-        onClose={() => setCallModalOpen(false)}
+        onClose={() => {
+          setCallModalOpen(false);
+          setAcceptedInboundSession(null);
+        }}
         accountId={inbox.selectedAccountId || "default"}
         accountLabel={accountLabel}
-        conversationId={inbox.openConv || undefined}
-        customerName={selectedConv?.name || undefined}
-        phoneNumber={activeConvPhone || selectedConv?.zalo_kpi_phone || null}
-        isGroup={openConvIsGroup}
+        conversationId={acceptedInboundSession?.conversation_id || inbox.openConv || undefined}
+        customerName={acceptedInboundSession?.customer_name || selectedConv?.name || undefined}
+        phoneNumber={acceptedInboundSession ? null : activeConvPhone || selectedConv?.zalo_kpi_phone || null}
+        isGroup={acceptedInboundSession ? false : openConvIsGroup}
         sourcePostId={(inbox.conversations.find((c) => c.conversation_id === inbox.openConv) as any)?.zalo_kpi_post_id || null}
         sourcePlatform={selectedConv?.zalo_kpi_source ? selectedConv.zalo_kpi_source.replace(/^post_feed_/, "") : "zalo"}
         initialMode={callModalMode}
+        incomingSession={acceptedInboundSession}
         onVoiceSendCustom={inbox.sendVoiceAction}
         onPhoneSaved={(savedPhone) => {
           const formatted = formatZaloPhoneDisplay(savedPhone);

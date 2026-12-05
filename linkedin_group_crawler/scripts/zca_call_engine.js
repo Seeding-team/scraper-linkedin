@@ -475,6 +475,15 @@ async function zcallSendRingRing(api, { callerId, callId }) {
   });
 }
 
+function normalizeVoiceCallSessionField(session, callId) {
+  if (session != null && String(session).trim() !== "") {
+    const raw = String(session).trim();
+    const asNum = Number(raw);
+    return Number.isFinite(asNum) ? asNum : raw;
+  }
+  return Number(callId || 0);
+}
+
 // 11303 (Signal 402): Trả lời cuộc gọi
 async function zcallSendAnswerCall(
   api,
@@ -487,8 +496,13 @@ async function zcallSendAnswerCall(
     rtcpAddress = "",
     rtpAddress = "",
     session,
+    session_id,
   },
 ) {
+  const resolvedSession = normalizeVoiceCallSessionField(
+    session !== undefined ? session : session_id,
+    callId,
+  );
   const payload = {
     callerId: String(callerId),
     callId: Number(callId),
@@ -496,7 +510,7 @@ async function zcallSendAnswerCall(
     codec: typeof codec === "string" ? codec : JSON.stringify(codec || []),
     rtcpAddress: String(rtcpAddress || rtpAddress || ""),
     rtpAddress: String(rtpAddress || ""),
-    session_id: Number(session || callId || 0),
+    session_id: resolvedSession,
   };
   if (extendData) {
     payload.extendData = String(extendData);

@@ -435,7 +435,7 @@ class StartZaloDirectCallRequest(BaseModel):
 
 
 class ZaloCallActionRequest(BaseModel):
-    action: str = Field(..., description="cancel | end | mark_connected")
+    action: str = Field(..., description="cancel | end | mark_connected | accept | reject | busy")
     result_code: Optional[str] = None
 
 
@@ -467,6 +467,20 @@ async def start_zalo_direct_call_endpoint(
         return {"ok": True, "session": session.to_dict()}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Không thể khởi tạo cuộc gọi Zalo: {exc}")
+
+
+@router.get("/call/incoming")
+async def get_zalo_incoming_calls_endpoint(
+    account_id: Optional[str] = Query(None),
+    x_user_id: str = Header("default", alias="X-User-ID"),
+):
+    """Lấy danh sách cuộc gọi đến đang đổ chuông của tài khoản Zalo để đồng bộ UI."""
+    from app.modules.all_platform.zalo.services.zalo_call_service import (
+        get_active_incoming_calls,
+    )
+
+    user_id = _normalize_user_id(account_id or x_user_id)
+    return {"ok": True, "calls": get_active_incoming_calls(user_id)}
 
 
 @router.get("/call/{session_id}/status")
@@ -549,7 +563,7 @@ async def zalo_direct_call_audio_websocket(websocket: WebSocket, session_id: str
                     )
                 elif cmd == "request_keyframe" and session.is_video_call:
                     session.request_remote_video_keyframe()
-                elif cmd in ("cancel", "end", "hangup", "mark_connected"):
+                elif cmd in ("cancel", "end", "hangup", "mark_connected", "accept", "reject", "busy"):
                     await perform_call_action(
                         session_id,
                         cmd,

@@ -556,7 +556,11 @@ class _ZaloRtpDatagramProtocol(asyncio.DatagramProtocol):
                 else:
                     parsed_vid = parse_rtp_packet(zrtc["rtp_payload"])
                     if parsed_vid and parsed_vid["payload"]:
-                        if self.session.status == "ringing" and parsed_vid["ssrc"] != self.session.ssrc:
+                        if (
+                            self.session.status == "ringing"
+                            and self.session.direction != "inbound"
+                            and parsed_vid["ssrc"] != self.session.ssrc
+                        ):
                             asyncio.create_task(_promote_connected_from_media(self.session))
                         self.session.handle_incoming_video_rtp(parsed_vid)
             return
@@ -593,7 +597,7 @@ class _ZaloRtpDatagramProtocol(asyncio.DatagramProtocol):
                 )
             if not self.session.remote_rtp_addr and addr in self.session.relay_servers:
                 self.session.remote_rtp_addr = addr
-            if self.session.status == "ringing":
+            if self.session.status == "ringing" and self.session.direction != "inbound":
                 asyncio.create_task(_promote_connected_from_media(self.session))
 
             pcm_audio = self.session.decode_rx_opus(parsed["payload"])
@@ -621,6 +625,8 @@ class ZaloCallSession:
     customer_name: str = ""
     phone_number: str = ""
     call_type: int = 1
+    direction: str = "outbound"  # outbound | inbound
+    caller_avatar: Optional[str] = None
     status: str = "dialing"  # dialing | ringing | connected | ended | cancelled | rejected | busy | failed
     started_at: float = field(default_factory=time.time)
     connected_at: Optional[float] = None
@@ -791,8 +797,10 @@ class ZaloCallSession:
             "callee_id": self.callee_id,
             "conversation_id": self.conversation_id or self.callee_id,
             "customer_name": self.customer_name,
+            "caller_avatar": self.caller_avatar,
             "phone_number": self.phone_number,
             "call_type": self.call_type,
+            "direction": self.direction,
             "status": self.status,
             "codec": "Opus/H264" if self.is_video_call else "Opus/PCM16",
             "rtp_port": rtp_port,
@@ -1362,7 +1370,7 @@ async def _perform_python_init_zrtp(
     timeout_sec: float = 1.2,
     target_override: Optional[Tuple[str, int]] = None,
 ) -> bool:
-    """Thực hiện bắt tay InitZRTP (cmd=11, sub_cmd=2 — khớp byte-by-byte ZaloCall.exe) trên socket UDP sống của Python."""
+    """Thực hiện bắt tay InitZRTP (cmd=11 Caller / cmd=12 Callee, sub_cmd=2 — khớp byte-by-byte ZaloCall.exe) trên socket UDP sống của Python."""
     if not session.udp_transport or not session.zalo_from_id:
         return False
     targets: List[Tuple[str, int]] = []
@@ -1378,12 +1386,13 @@ async def _perform_python_init_zrtp(
         return False
 
     session._init_zrtp_event = asyncio.Event()
+    is_caller = session.direction != "inbound"
     init_sub2 = build_zrtc_init_zrtp_packet(
         session.call_id,
         session.zalo_from_id,
         session.zalo_to_id,
         session.zalo_sess_id,
-        is_caller=True,
+        is_caller=is_caller,
         sub_cmd=2,
     )
     for srv in targets:
@@ -1408,8 +1417,8 @@ async def _perform_python_init_zrtp(
 
 
 async def _promote_connected_from_media(session: ZaloCallSession) -> None:
-    """Chuyển phiên gọi sang connected khi thực sự nhận được gói UDP từ Relay (hoặc tín hiệu answer)."""
-    if session.status != "ringing":
+    """Chuyển phiên gọi đi sang connected khi thực sự nhận được gói UDP từ Relay (không tự động nhấc máy cho chiều inbound)."""
+    if session.status != "ringing" or session.direction == "inbound":
         return
     if session.connected_at is None:
         session.connected_at = time.time()
@@ -1463,7 +1472,7 @@ def _send_udp_keepalive_tick(
                     session.zalo_from_id,
                     session.zalo_to_id,
                     session.zalo_sess_id,
-                    is_caller=True,
+                    is_caller=(session.direction != "inbound"),
                     sub_cmd=2,
                 )
                 for addr in relay_targets:
@@ -1976,12 +1985,128 @@ async def perform_call_action(
                     call_id=session.call_id,
                     duration=dur,
                     status=3,
-                    role=1,
+                    role=2 if session.direction == "inbound" else 1,
                     log_end=True,
                 )
             except Exception as exc:
                 session.warning = str(exc)
         await _record_session_kpi_and_history(session, result_code=result_code)
+
+    elif act == "accept":
+        if session.status in ("ended", "cancelled", "rejected", "busy", "failed"):
+            await session.broadcast_json({"type": "call_state", "session": session.to_dict(), **session.to_dict()})
+            return session
+
+        if not session.udp_transport:
+            try:
+                rtp_addr_local, rtcp_addr_local = await _allocate_rtp_udp_endpoint(session)
+                session.local_rtp_address = rtp_addr_local
+                session.local_rtcp_address = rtcp_addr_local
+            except Exception as udp_exc:
+                logger.warning(f"[VOIP-INBOUND] Accept UDP alloc failed for session={session.session_id}: {udp_exc}")
+
+        if not session.zrtc_token and session.udp_transport and (session.remote_rtp_addr or session.relay_servers) and session.zalo_from_id:
+            try:
+                await _perform_python_init_zrtp(session, timeout_sec=0.8)
+            except Exception as hs_exc:
+                logger.warning(f"[VOIP-INBOUND] Accept InitZRTP failed for session={session.session_id}: {hs_exc}")
+
+        selected_relay = session.zrtc_selected_server or session.remote_rtp_addr
+        relay_addr_str = (
+            f"{selected_relay[0]}:{selected_relay[1]}"
+            if selected_relay
+            else session.local_rtp_address
+        )
+        p2p_candidates: List[Tuple[str, int]] = []
+        for raw_cand in (session.zrtc_public_addr, session.local_rtp_address):
+            parsed_cand = _parse_host_port(raw_cand)
+            if parsed_cand and _is_valid_ipv4(parsed_cand[0]) and parsed_cand not in p2p_candidates:
+                p2p_candidates.append(parsed_cand)
+        server_items = (
+            [{"rtpaddr": relay_addr_str, "rtcpaddr": relay_addr_str, "tpType": 0}]
+            if selected_relay
+            else []
+        )
+        extend_data_str = _build_zrtc_extend_data(
+            call_type=session.call_type,
+            p2p_addrs=p2p_candidates,
+            server_items=server_items,
+            remote_rtp_addr=selected_relay,
+        )
+
+        if auth and session.callee_id:
+            try:
+                ans_res = await send_zca_call_signal(
+                    auth,
+                    11303,
+                    {
+                        "callerId": session.callee_id,
+                        "callId": session.call_id,
+                        "status": 0,
+                        "codec": _DEFAULT_ZRTC_CODECS_JSON,
+                        "extendData": extend_data_str,
+                        "rtpAddress": relay_addr_str,
+                        "rtcpAddress": relay_addr_str,
+                        "session": session.zalo_sess_id or session.call_id,
+                    },
+                )
+                logger.info(
+                    f"[VOIP-INBOUND] Sent 11303 answer(status=0) for session={session.session_id} "
+                    f"call_id={session.call_id} caller={session.callee_id} relay={relay_addr_str} res={ans_res}"
+                )
+            except Exception as exc:
+                session.warning = f"Lỗi gửi tín hiệu nghe máy 11303: {exc}"
+                logger.warning(f"[VOIP-INBOUND] 11303 accept failed for session={session.session_id}: {exc}")
+
+        if session.connected_at is None:
+            session.connected_at = time.time()
+        session.status = "connected"
+        if session.is_video_call:
+            session._get_or_create_video_bridge()
+
+        if not session.signaling_data.get("_keepalive_started"):
+            session.signaling_data["_keepalive_started"] = True
+            asyncio.create_task(_auto_answer_ack_loop(session, auth or {}))
+        if not session.zrtc_worker_id:
+            asyncio.create_task(_media_watchdog_loop(session))
+
+        async def _accept_burst() -> None:
+            try:
+                for _ in range(50):
+                    if session.status != "connected":
+                        break
+                    session.send_audio_from_browser(OPUS_SILENCE_FRAME, payload_type=OPUS_PAYLOAD_TYPE)
+                    await asyncio.sleep(0.02)
+            except Exception:
+                pass
+
+        asyncio.create_task(_accept_burst())
+
+    elif act in ("reject", "decline", "busy"):
+        reject_status = 1 if act == "busy" else 3
+        session.status = "busy" if act == "busy" else "rejected"
+        session.ended_at = time.time()
+        session.close_media()
+        asyncio.create_task(notify_zrtc_worker_event(session.zrtc_worker_id, "end_call", {"session_id": session.session_id}))
+        if auth and session.callee_id:
+            try:
+                rej_res = await send_zca_call_signal(
+                    auth,
+                    11303,
+                    {
+                        "callerId": session.callee_id,
+                        "callId": session.call_id,
+                        "status": reject_status,
+                        "codec": _DEFAULT_ZRTC_CODECS_JSON,
+                        "session": session.zalo_sess_id or session.call_id,
+                    },
+                )
+                logger.info(
+                    f"[VOIP-INBOUND] Sent 11303 reject(status={reject_status}) for session={session.session_id} res={rej_res}"
+                )
+            except Exception as exc:
+                session.warning = str(exc)
+        await _record_session_kpi_and_history(session, result_code=result_code or "noanswer")
 
     elif act in ("mark_connected", "answer_ack", "answer"):
         if session.connected_at is None:
@@ -2015,6 +2140,350 @@ async def perform_call_action(
     return session
 
 
+def _safe_uint32(value: Any) -> int:
+    if value is None:
+        return 0
+    raw = str(value).strip()
+    if not raw:
+        return 0
+    try:
+        return int(raw) & 0xFFFFFFFF
+    except (TypeError, ValueError):
+        return 0
+
+
+def _parse_voip_params(data: Dict[str, Any]) -> Dict[str, Any]:
+    raw_params = data.get("params") if isinstance(data, dict) else None
+    if isinstance(raw_params, str) and raw_params.strip():
+        try:
+            parsed = json.loads(raw_params)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    if isinstance(raw_params, dict):
+        return raw_params
+    return {}
+
+
+def _extract_voip_network_candidates(
+    data: Dict[str, Any],
+    params_obj: Dict[str, Any],
+    *,
+    existing_relays: Optional[List[Tuple[str, int]]] = None,
+    current_remote: Optional[Tuple[str, int]] = None,
+) -> Tuple[List[Tuple[str, int]], Optional[Tuple[str, int]], Optional[int], str]:
+    """Trích xuất relay candidates, P2P candidate, extendData.callType và raw extendData."""
+    raw_extend = data.get("extendData") or params_obj.get("extendData") or ""
+    relay_candidates: List[Tuple[str, int]] = []
+    p2p_target: Optional[Tuple[str, int]] = None
+    ext_call_type: Optional[int] = None
+
+    ext_json: Optional[Dict[str, Any]] = None
+    if isinstance(raw_extend, dict):
+        ext_json = raw_extend
+    elif isinstance(raw_extend, str) and raw_extend.strip():
+        try:
+            parsed_ext = json.loads(raw_extend)
+            if isinstance(parsed_ext, dict):
+                ext_json = parsed_ext
+        except Exception:
+            ext_json = None
+
+    if ext_json is not None:
+        if ext_json.get("callType") is not None:
+            try:
+                ext_call_type = int(ext_json["callType"])
+            except (TypeError, ValueError):
+                ext_call_type = None
+        for srv in ext_json.get("serverAddr") or []:
+            if isinstance(srv, dict):
+                srv_addr = _parse_host_port(srv.get("rtp") or srv.get("rtpaddr") or srv.get("rtcp"))
+                if srv_addr and _is_valid_ipv4(srv_addr[0]) and srv_addr not in relay_candidates:
+                    relay_candidates.append(srv_addr)
+        p2p_list = ext_json.get("p2p") or []
+        if isinstance(p2p_list, list) and p2p_list:
+            valid_p2p: List[Tuple[int, Tuple[str, int]]] = []
+            for cand in p2p_list:
+                if isinstance(cand, dict) and cand.get("ip") and cand.get("port"):
+                    ip_s = str(cand["ip"]).strip()
+                    try:
+                        port_i = int(cand["port"])
+                    except (TypeError, ValueError):
+                        continue
+                    if _is_valid_ipv4(ip_s) and ip_s not in ("0.0.0.0", "127.0.0.1") and 1 <= port_i <= 65535:
+                        prio = 0 if int(cand.get("type") or 0) == 1 else 1
+                        valid_p2p.append((prio, (ip_s, port_i)))
+            if valid_p2p:
+                valid_p2p.sort(key=lambda x: x[0])
+                p2p_target = valid_p2p[0][1]
+
+    known_set = set(existing_relays or [])
+    for raw_remote in (
+        params_obj.get("rtpSerIp"),
+        data.get("relayAddress"),
+        data.get("rtpIP"),
+        params_obj.get("rtpIP"),
+        data.get("rtpAddress"),
+        data.get("rtp_address"),
+    ):
+        parsed_addr = _parse_host_port(raw_remote)
+        if parsed_addr and _is_valid_ipv4(parsed_addr[0]):
+            is_known_relay = (
+                not existing_relays
+                or parsed_addr in known_set
+                or parsed_addr == current_remote
+                or parsed_addr[1] == 4200
+            )
+            if is_known_relay and parsed_addr not in relay_candidates:
+                relay_candidates.append(parsed_addr)
+
+    for srv_item in data.get("servers") or params_obj.get("servers") or []:
+        if isinstance(srv_item, dict):
+            srv_addr = _parse_host_port(srv_item.get("rtpaddr") or srv_item.get("rtp") or srv_item.get("rtcpaddr"))
+            if srv_addr and _is_valid_ipv4(srv_addr[0]) and srv_addr not in relay_candidates:
+                relay_candidates.append(srv_addr)
+
+    extend_str = raw_extend if isinstance(raw_extend, str) else (json.dumps(raw_extend) if isinstance(raw_extend, dict) else "")
+    return relay_candidates, p2p_target, ext_call_type, extend_str
+
+
+async def _resolve_inbound_caller_profile(
+    account_id: str,
+    caller_id: str,
+    data: Dict[str, Any],
+    params_obj: Dict[str, Any],
+) -> Tuple[str, Optional[str]]:
+    name = str(
+        data.get("callerName")
+        or data.get("caller_name")
+        or data.get("fromName")
+        or data.get("senderName")
+        or data.get("displayName")
+        or data.get("name")
+        or params_obj.get("callerName")
+        or params_obj.get("fromName")
+        or ""
+    ).strip()
+    avatar_raw = (
+        data.get("callerAvatar")
+        or data.get("avatar")
+        or params_obj.get("callerAvatar")
+        or params_obj.get("avatar")
+    )
+    avatar = str(avatar_raw).strip() if avatar_raw else None
+
+    if (not name or not avatar) and caller_id:
+        try:
+            from app.modules.all_platform.zalo.services.supabase_service import (
+                _rest,
+                is_supabase_configured,
+            )
+
+            if is_supabase_configured():
+                rows = await asyncio.wait_for(
+                    _rest(
+                        "GET",
+                        "zalo_groups",
+                        params={
+                            "select": "group_id,group_name,avatar",
+                            "user_id": f"eq.{account_id}",
+                            "group_id": f"eq.{caller_id}",
+                            "limit": "1",
+                        },
+                    ),
+                    timeout=1.0,
+                )
+                if isinstance(rows, list) and rows:
+                    row = rows[0] or {}
+                    if not name and row.get("group_name"):
+                        name = str(row["group_name"]).strip()
+                    if not avatar and row.get("avatar"):
+                        avatar = str(row["avatar"]).strip()
+        except Exception:
+            pass
+
+    return name or caller_id, avatar
+
+
+def _detect_inbound_call_type(
+    data: Dict[str, Any],
+    params_obj: Dict[str, Any],
+    ext_call_type: Optional[int],
+) -> int:
+    for raw_type in (
+        data.get("typeRequest"),
+        params_obj.get("typeRequest"),
+        data.get("call_type"),
+        params_obj.get("call_type"),
+        data.get("callType"),
+        params_obj.get("callType"),
+    ):
+        if raw_type is None or raw_type == "":
+            continue
+        raw_s = str(raw_type).strip().lower()
+        if raw_s in ("video", "2", "3"):
+            return 3
+        if raw_s in ("voice", "audio", "1"):
+            return 1
+    if ext_call_type == 1:
+        return 3
+    return 1
+
+
+async def _create_inbound_call_session(
+    *,
+    account_id: str,
+    call_id: Any,
+    partner_id: str,
+    data: Dict[str, Any],
+    params_obj: Dict[str, Any],
+) -> Optional[ZaloCallSession]:
+    """Khởi tạo phiên nhận cuộc gọi đến (Callee): mở UDP + STUN + InitZRTP cmd=12 + 11302 ringring."""
+    acc = (account_id or "").strip().lower()
+    try:
+        resolved_call_id = int(call_id or 0)
+    except (TypeError, ValueError):
+        resolved_call_id = 0
+    if not resolved_call_id:
+        resolved_call_id = random.randint(10000000, 0x7FFFFFFF)
+
+    caller_id = str(
+        data.get("callerId")
+        or data.get("uidFrom")
+        or data.get("fromUid")
+        or params_obj.get("callerId")
+        or params_obj.get("uidFrom")
+        or partner_id
+        or ""
+    ).strip()
+
+    for existing in reversed(list(_CALL_SESSIONS.values())):
+        if existing.account_id.strip().lower() != acc:
+            continue
+        if existing.call_id == resolved_call_id and existing.status in ("dialing", "ringing", "connected"):
+            return existing
+
+    relay_candidates, p2p_target, ext_call_type, _ = _extract_voip_network_candidates(data, params_obj)
+    call_type = _detect_inbound_call_type(data, params_obj, ext_call_type)
+    sess_id = str(
+        data.get("session")
+        or data.get("sessId")
+        or data.get("session_id")
+        or params_obj.get("session")
+        or params_obj.get("sessId")
+        or params_obj.get("session_id")
+        or resolved_call_id
+    ).strip()
+
+    auth = await load_zca_auth(account_id)
+    own_uid = str(
+        data.get("calleeId")
+        or data.get("uidTo")
+        or data.get("idTo")
+        or params_obj.get("calleeId")
+        or params_obj.get("uidTo")
+        or (auth.get("own_id") if isinstance(auth, dict) else "")
+        or (auth.get("uid") if isinstance(auth, dict) else "")
+        or (auth.get("user_id") if isinstance(auth, dict) else "")
+        or account_id
+    ).strip()
+
+    zalo_from_id = _safe_uint32(params_obj.get("toId") or data.get("toId")) or _safe_uint32(own_uid)
+    if not zalo_from_id:
+        import zlib
+
+        zalo_from_id = (zlib.crc32(account_id.encode("utf-8")) & 0x7FFFFFFF) or 1
+    zalo_to_id = _safe_uint32(params_obj.get("fromId") or data.get("fromId")) or _safe_uint32(caller_id)
+
+    customer_name, caller_avatar = await _resolve_inbound_caller_profile(
+        account_id, caller_id, data, params_obj
+    )
+
+    session_id = f"zcall_in_{uuid.uuid4().hex[:10]}"
+    session = ZaloCallSession(
+        session_id=session_id,
+        account_id=account_id,
+        call_id=resolved_call_id,
+        callee_id=caller_id,
+        conversation_id=caller_id,
+        customer_name=customer_name,
+        caller_avatar=caller_avatar,
+        call_type=call_type,
+        direction="inbound",
+        status="ringing",
+        ssrc=zalo_from_id or random.randint(100000, 0x7FFFFFFF),
+        zalo_from_id=zalo_from_id,
+        zalo_to_id=zalo_to_id,
+        remote_rtp_addr=relay_candidates[0] if relay_candidates else None,
+        relay_servers=relay_candidates,
+        p2p_target=p2p_target,
+        signaling_data={
+            "session": sess_id,
+            "incoming_request": data,
+            "_keepalive_started": True,
+        },
+    )
+
+    if len(_CALL_SESSIONS) > 200:
+        oldest = sorted(_CALL_SESSIONS.keys(), key=lambda k: _CALL_SESSIONS[k].started_at)[:50]
+        for ok in oldest:
+            old_s = _CALL_SESSIONS.pop(ok, None)
+            if old_s:
+                old_s.close_media()
+
+    _CALL_SESSIONS[session_id] = session
+
+    try:
+        rtp_addr, rtcp_addr = await _allocate_rtp_udp_endpoint(session)
+        session.local_rtp_address = rtp_addr
+        session.local_rtcp_address = rtcp_addr
+    except Exception as udp_exc:
+        logger.warning(f"[VOIP-INBOUND] Could not allocate UDP RTP socket ({udp_exc}); continuing")
+
+    if session.udp_transport and (session.remote_rtp_addr or session.relay_servers) and session.zalo_from_id:
+        try:
+            init_ok = await _perform_python_init_zrtp(session, timeout_sec=0.8)
+            logger.info(
+                f"[VOIP-INBOUND] Callee InitZRTP(cmd=12) done: session={session.session_id} ok={init_ok} "
+                f"token={session.zrtc_token:#x} relay={session.zrtc_selected_server}"
+            )
+        except Exception as hs_exc:
+            logger.warning(f"[VOIP-INBOUND] Callee InitZRTP failed for session={session.session_id}: {hs_exc}")
+
+    if auth and caller_id:
+        try:
+            rr_res = await send_zca_call_signal(
+                auth,
+                11302,
+                {"callerId": caller_id, "callId": resolved_call_id},
+            )
+            logger.info(
+                f"[VOIP-INBOUND] Sent 11302 ringring for session={session.session_id} "
+                f"call_id={resolved_call_id} caller={caller_id} call_type={call_type} res={rr_res}"
+            )
+        except Exception as rr_exc:
+            logger.warning(f"[VOIP-INBOUND] 11302 ringring failed for session={session.session_id}: {rr_exc}")
+
+    asyncio.create_task(_auto_answer_ack_loop(session, auth or {}))
+    return session
+
+
+def get_active_incoming_calls(account_id: str) -> List[Dict[str, Any]]:
+    """Trả về các cuộc gọi đến đang đổ chuông (chưa quá 65s) để UI đồng bộ khi mở/F5."""
+    acc = (account_id or "").strip().lower()
+    now = time.time()
+    active: List[Dict[str, Any]] = []
+    for s in reversed(list(_CALL_SESSIONS.values())):
+        if s.account_id.strip().lower() != acc:
+            continue
+        if s.direction != "inbound" or s.status != "ringing":
+            continue
+        if (now - s.started_at) > 65.0:
+            continue
+        active.append(s.to_dict())
+    return active
+
+
 async def handle_incoming_voip_signal(
     *,
     account_id: str,
@@ -2027,14 +2496,18 @@ async def handle_incoming_voip_signal(
     """Đồng bộ tín hiệu VoIP từ WebSocket listener vào phiên gọi đang mở (Module 2 -> Module 3/4)."""
     acc = (account_id or "").strip().lower()
     matched: Optional[ZaloCallSession] = None
-    signal_params = data.get("params") or {}
-    if isinstance(signal_params, str):
-        try:
-            signal_params = json.loads(signal_params)
-        except (ValueError, TypeError):
-            signal_params = {}
-    if isinstance(signal_params, dict) and call_id is None:
-        call_id = signal_params.get("callId") or signal_params.get("call_id")
+    signal_params = _parse_voip_params(data)
+    if call_id is None and signal_params:
+        call_id = signal_params.get("callId") or signal_params.get("call_id") or signal_params.get("id")
+
+    if act in ("request", "group_request") or mapped_status == "incoming":
+        return await _create_inbound_call_session(
+            account_id=account_id,
+            call_id=call_id,
+            partner_id=partner_id,
+            data=data,
+            params_obj=signal_params,
+        )
 
     for s in reversed(list(_CALL_SESSIONS.values())):
         if s.account_id.strip().lower() != acc:
@@ -2060,18 +2533,7 @@ async def handle_incoming_voip_signal(
     if matched.status not in ("dialing", "ringing", "connected"):
         return matched
 
-    # Bóc tách params & cập nhật Relay / P2P candidate từ Callee một cách an toàn
-    params_obj: Dict[str, Any] = {}
-    raw_params = data.get("params")
-    if isinstance(raw_params, str) and raw_params.strip():
-        try:
-            params_obj = json.loads(raw_params)
-        except Exception:
-            params_obj = {}
-    elif isinstance(raw_params, dict):
-        params_obj = raw_params
-    if not isinstance(params_obj, dict):
-        params_obj = {}
+    params_obj = signal_params
 
     status_val = data.get("status")
     if status_val in (None, ""):
@@ -2084,55 +2546,17 @@ async def handle_incoming_voip_signal(
         logger.info(f"[VOIP] Ignoring unconfirmed answer status={raw_status!r} call_id={matched.call_id}")
         return matched
 
-    callee_extend = data.get("extendData") or params_obj.get("extendData") or ""
-    callee_relay_candidates: List[Tuple[str, int]] = []
-    if isinstance(callee_extend, str) and callee_extend.strip():
-        try:
-            ext_json = json.loads(callee_extend)
-            for srv in ext_json.get("serverAddr") or []:
-                if isinstance(srv, dict):
-                    srv_addr = _parse_host_port(srv.get("rtp") or srv.get("rtpaddr") or srv.get("rtcp"))
-                    if srv_addr and _is_valid_ipv4(srv_addr[0]):
-                        if srv_addr not in matched.relay_servers:
-                            matched.relay_servers.append(srv_addr)
-                        if srv_addr not in callee_relay_candidates:
-                            callee_relay_candidates.append(srv_addr)
-            p2p_list = ext_json.get("p2p") or []
-            if isinstance(p2p_list, list) and len(p2p_list) > 0:
-                valid_p2p: List[Tuple[int, Tuple[str, int]]] = []
-                for cand in p2p_list:
-                    if isinstance(cand, dict) and cand.get("ip") and cand.get("port"):
-                        ip_s = str(cand["ip"]).strip()
-                        try:
-                            port_i = int(cand["port"])
-                        except (TypeError, ValueError):
-                            continue
-                        if _is_valid_ipv4(ip_s) and ip_s not in ("0.0.0.0", "127.0.0.1") and 1 <= port_i <= 65535:
-                            prio = 0 if int(cand.get("type") or 0) == 1 else 1
-                            valid_p2p.append((prio, (ip_s, port_i)))
-                if valid_p2p:
-                    valid_p2p.sort(key=lambda x: x[0])
-                    matched.p2p_target = valid_p2p[0][1]
-        except Exception:
-            pass
-
-    for raw_remote in (
-        params_obj.get("rtpSerIp"),
-        data.get("relayAddress"),
-        data.get("rtpIP"),
-        params_obj.get("rtpIP"),
-        data.get("rtpAddress"),
-        data.get("rtp_address"),
-    ):
-        parsed_addr = _parse_host_port(raw_remote)
-        if parsed_addr and _is_valid_ipv4(parsed_addr[0]):
-            is_known_relay = (
-                parsed_addr in matched.relay_servers
-                or parsed_addr == matched.remote_rtp_addr
-                or parsed_addr[1] == 4200
-            )
-            if is_known_relay and parsed_addr not in callee_relay_candidates:
-                callee_relay_candidates.append(parsed_addr)
+    callee_relay_candidates, p2p_cand, _, callee_extend = _extract_voip_network_candidates(
+        data,
+        params_obj,
+        existing_relays=matched.relay_servers,
+        current_remote=matched.remote_rtp_addr,
+    )
+    for srv_addr in callee_relay_candidates:
+        if srv_addr not in matched.relay_servers:
+            matched.relay_servers.append(srv_addr)
+    if p2p_cand:
+        matched.p2p_target = p2p_cand
 
     if callee_relay_candidates:
         chosen_relay = callee_relay_candidates[0]

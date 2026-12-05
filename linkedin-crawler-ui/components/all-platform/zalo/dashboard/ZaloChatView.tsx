@@ -31,6 +31,9 @@ import {
   createZaloQuickReply,
   deleteZaloQuickReply,
   forwardZaloMessage,
+  getIncomingZaloCalls,
+  controlZaloDirectCall,
+  type ZaloDirectCallSession,
   type ZaloQuickReply,
   type ZaloReplyToPayload,
 } from "@/services/zaloCrawlerService";
@@ -62,6 +65,10 @@ import {
   MoreVertical,
 } from "lucide-react";
 import { ZaloCallModal } from "../centralized-shared/ZaloCallModal";
+import {
+  IncomingZaloCallBanner,
+  enrichIncomingCallWithConversation,
+} from "../centralized-shared/IncomingZaloCallBanner";
 import {
   formatZaloAnySidebarPreview,
   normalizeStoredMessage,
@@ -730,6 +737,8 @@ export function ZaloChatView({ flow, onBackToDashboard, fullScreen = false }: Za
   const loadFriendStatusRef = useRef<((uid: string) => Promise<void>) | null>(null);
   const [callModalOpen, setCallModalOpen] = useState(false);
   const [callModalMode, setCallModalMode] = useState<"voice" | "video">("voice");
+  const [incomingCall, setIncomingCall] = useState<ZaloDirectCallSession | null>(null);
+  const [acceptedInboundSession, setAcceptedInboundSession] = useState<ZaloDirectCallSession | null>(null);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1131,6 +1140,13 @@ export function ZaloChatView({ flow, onBackToDashboard, fullScreen = false }: Za
       return;
     }
 
+    void getIncomingZaloCalls(flow.userId)
+      .then((res) => {
+        const first = Array.isArray(res?.calls) && res.calls.length > 0 ? res.calls[0] : null;
+        if (first) setIncomingCall(first);
+      })
+      .catch(() => {});
+
     let cancelled = false;
     let es: EventSource | null = null;
     let reconnectTimer: number | null = null;
@@ -1229,6 +1245,20 @@ export function ZaloChatView({ flow, onBackToDashboard, fullScreen = false }: Za
             const act = String(payload.act || "").toLowerCase();
             const status = String(payload.status || "").toLowerCase();
             if (act === "request" || act === "group_request" || status === "incoming") {
+              const sessObj =
+                payload.session && typeof payload.session === "object"
+                  ? (payload.session as ZaloDirectCallSession)
+                  : null;
+              if (sessObj && sessObj.session_id) {
+                setIncomingCall(sessObj);
+              } else if (flow.userId) {
+                void getIncomingZaloCalls(flow.userId)
+                  .then((res) => {
+                    const first = Array.isArray(res?.calls) && res.calls.length > 0 ? res.calls[0] : null;
+                    if (first) setIncomingCall(first);
+                  })
+                  .catch(() => {});
+              }
               setNewChatToast("📞 Có cuộc gọi đến trên Zalo");
               window.setTimeout(() => setNewChatToast(null), 4000);
             }
@@ -1236,6 +1266,19 @@ export function ZaloChatView({ flow, onBackToDashboard, fullScreen = false }: Za
               ["cancel", "reject", "endcall", "end_call", "busy"].includes(act) ||
               ["cancelled", "rejected", "ended", "busy"].includes(status)
             ) {
+              setIncomingCall((cur) => {
+                if (!cur) return null;
+                const sid = typeof payload.session_id === "string" ? payload.session_id : "";
+                const cid = payload.call_id;
+                if (
+                  (sid && cur.session_id === sid) ||
+                  (cid != null && String(cur.call_id) === String(cid)) ||
+                  (!sid && cid == null)
+                ) {
+                  return null;
+                }
+                return cur;
+              });
               window.setTimeout(() => {
                 void loadConversations({ silent: true });
                 if (lastLoadedConversationIdRef.current) {
@@ -3843,16 +3886,65 @@ export function ZaloChatView({ flow, onBackToDashboard, fullScreen = false }: Za
         </Dialog>
       )}
 
+      <IncomingZaloCallBanner
+        incomingCall={enrichIncomingCallWithConversation(
+          incomingCall &&
+            flow.userId &&
+            flow.userId !== "default" &&
+            flow.isLoggedIn &&
+            !flow.sessionExpired &&
+            incomingCall.account_id === flow.userId
+            ? incomingCall
+            : null,
+          conversations,
+        )}
+        accountLabel={selectedAccount?.label || flow.userId}
+        onAccept={async (call) => {
+          const acc = flow.userId || call.account_id || "default";
+          try {
+            const res = await controlZaloDirectCall(call.session_id, "accept", "called", acc);
+            const sess = res?.session || { ...call, status: "connected" as const };
+            setIncomingCall(null);
+            setAcceptedInboundSession(sess);
+            setCallModalMode(sess.call_type === 2 || sess.call_type === 3 ? "video" : "voice");
+            setCallModalOpen(true);
+          } catch (err) {
+            setNewChatToast(err instanceof Error ? `Không thể nghe máy: ${err.message}` : "Lỗi nhận cuộc gọi");
+            window.setTimeout(() => setNewChatToast(null), 4000);
+          }
+        }}
+        onReject={async (call) => {
+          const acc = flow.userId || call.account_id || "default";
+          try {
+            await controlZaloDirectCall(call.session_id, "reject", "noanswer", acc);
+          } catch {
+            /* ignore */
+          } finally {
+            setIncomingCall(null);
+          }
+        }}
+      />
+
       <ZaloCallModal
         open={callModalOpen}
-        onClose={() => setCallModalOpen(false)}
+        onClose={() => {
+          setCallModalOpen(false);
+          setAcceptedInboundSession(null);
+        }}
         accountId={flow.userId || "default"}
         accountLabel={selectedAccount?.label || flow.userId}
-        conversationId={selectedConversationId || undefined}
-        customerName={selectedConversation?.conversation_name || undefined}
-        phoneNumber={selectedConversation?.zalo_kpi_phone || null}
-        isGroup={selectedConversation ? !selectedConversation.is_friend && selectedConversation.thread_type === "group" : false}
+        conversationId={acceptedInboundSession?.conversation_id || selectedConversationId || undefined}
+        customerName={acceptedInboundSession?.customer_name || selectedConversation?.conversation_name || undefined}
+        phoneNumber={acceptedInboundSession ? null : selectedConversation?.zalo_kpi_phone || null}
+        isGroup={
+          acceptedInboundSession
+            ? false
+            : selectedConversation
+              ? !selectedConversation.is_friend && selectedConversation.thread_type === "group"
+              : false
+        }
         initialMode={callModalMode}
+        incomingSession={acceptedInboundSession}
         onVoiceNoteSent={() => {
           if (selectedConversationId) {
             void loadLatestMessages(selectedConversationId, { silent: true });

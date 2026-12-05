@@ -1234,17 +1234,31 @@ class ZcaPersistentListenerManager:
             or params_obj.get("call_id")
             or params_obj.get("id")
         )
-        partner_id = str(
-            data.get("calleeId")
-            or data.get("callerId")
-            or data.get("uidFrom")
-            or data.get("uidTo")
-            or data.get("uidN")
-            or data.get("partnerId")
-            or params_obj.get("calleeId")
-            or params_obj.get("callerId")
-            or ""
-        ).strip()
+        if act in ("request", "group_request"):
+            partner_id = str(
+                data.get("callerId")
+                or data.get("uidFrom")
+                or data.get("fromUid")
+                or data.get("partnerId")
+                or params_obj.get("callerId")
+                or params_obj.get("uidFrom")
+                or data.get("calleeId")
+                or data.get("uidTo")
+                or data.get("uidN")
+                or ""
+            ).strip()
+        else:
+            partner_id = str(
+                data.get("calleeId")
+                or data.get("callerId")
+                or data.get("uidFrom")
+                or data.get("uidTo")
+                or data.get("uidN")
+                or data.get("partnerId")
+                or params_obj.get("calleeId")
+                or params_obj.get("callerId")
+                or ""
+            ).strip()
 
         status_map = {
             "request": "incoming",
@@ -1284,12 +1298,13 @@ class ZcaPersistentListenerManager:
             f"call_id={call_id} partner_id={partner_id} data={json.dumps(data, ensure_ascii=False)[:1500]}"
         )
 
+        matched_session = None
         try:
             from app.modules.all_platform.zalo.services.zalo_call_service import (
                 handle_incoming_voip_signal,
             )
 
-            await handle_incoming_voip_signal(
+            matched_session = await handle_incoming_voip_signal(
                 account_id=state.user_id,
                 act=act,
                 mapped_status=mapped_status,
@@ -1305,18 +1320,25 @@ class ZcaPersistentListenerManager:
                 publish_zalo_message_event,
             )
 
+            sse_payload: Dict[str, Any] = {
+                "type": "voip_signal",
+                "account_id": state.user_id,
+                "group_id": partner_id,
+                "act": act,
+                "status": mapped_status,
+                "call_id": call_id,
+                "partner_id": partner_id,
+                "data": data,
+            }
+            if matched_session is not None:
+                sess_dict = matched_session.to_dict()
+                sse_payload["session_id"] = matched_session.session_id
+                sse_payload["call_type"] = matched_session.call_type
+                sse_payload["session"] = sess_dict
+
             await publish_zalo_message_event(
                 state.user_id,
-                {
-                    "type": "voip_signal",
-                    "account_id": state.user_id,
-                    "group_id": partner_id,
-                    "act": act,
-                    "status": mapped_status,
-                    "call_id": call_id,
-                    "partner_id": partner_id,
-                    "data": data,
-                },
+                sse_payload,
             )
         except Exception as exc:
             logger.debug(f"Publish voip_signal SSE failed for user={state.user_id}: {exc}")

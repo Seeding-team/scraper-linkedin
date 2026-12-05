@@ -1,0 +1,275 @@
+"""Regression tests for inbound Zalo Voice & Video Call (Callee ringing / accept / reject)."""
+import asyncio
+import json
+import struct
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from app.modules.all_platform.zalo.services import zalo_call_service as calls
+
+
+def test_inbound_voice_request_creates_callee_session_sends_11302_and_init_zrtp_cmd12():
+    async def run():
+        captured_zrtc = []
+
+        async def fake_alloc(sess):
+            mock_transport = MagicMock()
+
+            def _capture_sendto(pkt, addr):
+                captured_zrtc.append((pkt, addr))
+
+            mock_transport.sendto.side_effect = _capture_sendto
+            sess.udp_transport = mock_transport
+            return "1.2.3.4:50000", "1.2.3.4:50000"
+
+        async def fake_init_zrtp(sess, *, timeout_sec=1.2, target_override=None):
+            # Gọi trực tiếp build_zrtc_init_zrtp_packet theo đúng cờ direction
+            pkt = calls.build_zrtc_init_zrtp_packet(
+                sess.call_id,
+                sess.zalo_from_id,
+                sess.zalo_to_id,
+                sess.zalo_sess_id,
+                is_caller=(sess.direction != "inbound"),
+                sub_cmd=2,
+            )
+            captured_zrtc.append((pkt, sess.remote_rtp_addr))
+            sess.zrtc_token = 0xAABBCCDD
+            sess.zrtc_selected_server = sess.remote_rtp_addr
+            return True
+
+        req_data = {
+            "callId": 777111,
+            "callerId": "999888777",
+            "calleeId": "123456",
+            "callerName": "Khách Hàng VIP",
+            "callerAvatar": "https://example.com/a.jpg",
+            "typeRequest": 1,
+            "session": "777111_0_401",
+            "extendData": json.dumps(
+                {
+                    "callType": 0,
+                    "serverAddr": [{"rtp": "203.12.252.6:4200", "rtcp": "203.12.252.6:4200"}],
+                    "p2p": [{"ip": "11.22.33.44", "port": 33445, "type": 1}],
+                }
+            ),
+        }
+
+        with patch.dict(calls._CALL_SESSIONS, {}, clear=True), \
+             patch.object(calls, "load_zca_auth", new_callable=AsyncMock, return_value={"own_id": "123456", "imei": "i"}), \
+             patch.object(calls, "_allocate_rtp_udp_endpoint", side_effect=fake_alloc), \
+             patch.object(calls, "_perform_python_init_zrtp", side_effect=fake_init_zrtp), \
+             patch.object(calls, "send_zca_call_signal", new_callable=AsyncMock, return_value={"ok": True}) as signal, \
+             patch.object(calls, "_auto_answer_ack_loop", new_callable=AsyncMock):
+
+            sess = await calls.handle_incoming_voip_signal(
+                account_id="123456",
+                act="request",
+                mapped_status="incoming",
+                call_id=777111,
+                partner_id="999888777",
+                data=req_data,
+            )
+            assert sess is not None
+            assert sess.direction == "inbound"
+            assert sess.status == "ringing"
+            assert sess.call_type == 1
+            assert sess.callee_id == "999888777"
+            assert sess.customer_name == "Khách Hàng VIP"
+            assert sess.caller_avatar == "https://example.com/a.jpg"
+            assert sess.remote_rtp_addr == ("203.12.252.6", 4200)
+            assert sess.p2p_target == ("11.22.33.44", 33445)
+
+            # Kiểm tra gói InitZRTP sử dụng cmd=12 (Callee), subCmd=2
+            assert len(captured_zrtc) >= 1
+            pkt = captured_zrtc[0][0]
+            msg_type, magic, _, _, _, _, cmd, sub_cmd = struct.unpack("<BBIIIIHB", pkt[:21])
+            assert msg_type == 1
+            assert magic == 0x7E
+            assert cmd == 12
+            assert sub_cmd == 2
+
+            # Kiểm tra gửi 11302 ringring
+            signal.assert_awaited_once_with(
+                {"own_id": "123456", "imei": "i"},
+                11302,
+                {"callerId": "999888777", "callId": 777111},
+            )
+
+            # Chống tạo session trùng nếu request gửi lại
+            sess_dup = await calls.handle_incoming_voip_signal(
+                account_id="123456",
+                act="request",
+                mapped_status="incoming",
+                call_id=777111,
+                partner_id="999888777",
+                data=req_data,
+            )
+            assert sess_dup is sess
+            assert len(calls._CALL_SESSIONS) == 1
+
+            # API helper trả về cuộc gọi đang đổ chuông
+            incoming = calls.get_active_incoming_calls("123456")
+            assert len(incoming) == 1
+            assert incoming[0]["session_id"] == sess.session_id
+            assert incoming[0]["direction"] == "inbound"
+
+    asyncio.run(run())
+
+
+def test_inbound_video_request_detected_and_early_udp_does_not_auto_accept():
+    async def run():
+        req_data = {
+            "callId": 888222,
+            "callerId": "555444333",
+            "calleeId": "123456",
+            "typeRequest": 3,
+            "extendData": json.dumps(
+                {
+                    "callType": 1,
+                    "serverAddr": [{"rtp": "203.12.252.6:4200", "rtcp": "203.12.252.6:4200"}],
+                }
+            ),
+        }
+        with patch.dict(calls._CALL_SESSIONS, {}, clear=True), \
+             patch.object(calls, "load_zca_auth", new_callable=AsyncMock, return_value={"own_id": "123456"}), \
+             patch.object(calls, "_allocate_rtp_udp_endpoint", new_callable=AsyncMock, return_value=("1.2.3.4:50001", "1.2.3.4:50001")), \
+             patch.object(calls, "_perform_python_init_zrtp", new_callable=AsyncMock, return_value=True), \
+             patch.object(calls, "send_zca_call_signal", new_callable=AsyncMock) as signal, \
+             patch.object(calls, "_auto_answer_ack_loop", new_callable=AsyncMock):
+
+            sess = await calls.handle_incoming_voip_signal(
+                account_id="123456",
+                act="request",
+                mapped_status="incoming",
+                call_id=888222,
+                partner_id="555444333",
+                data=req_data,
+            )
+            assert sess is not None
+            assert sess.call_type == 3
+            assert sess.is_video_call is True
+            sess.broadcast_audio_to_browsers = AsyncMock()
+            sess.broadcast_json = AsyncMock()
+
+            # Nhận RTP audio/video sớm lúc đang ringing: tuyệt đối KHÔNG tự chuyển sang connected hoặc gửi 11304
+            proto = calls._ZaloRtpDatagramProtocol(sess)
+            audio_pkt = calls.build_rtp_packet(b"\xf8\xff\xfe", seq=1, timestamp=320, ssrc=999)
+            proto.datagram_received(audio_pkt, ("203.12.252.6", 4200))
+            await asyncio.sleep(0)
+            assert sess.status == "ringing"
+            assert signal.await_count == 1  # Chỉ có duy nhất 11302, không có 11304
+
+    asyncio.run(run())
+
+
+def test_inbound_accept_sends_11303_status0_and_reject_sends_status3():
+    async def run():
+        sess = calls.ZaloCallSession(
+            session_id="zcall_in_accept",
+            account_id="123456",
+            call_id=999333,
+            callee_id="777666555",
+            conversation_id="777666555",
+            customer_name="Khách Video",
+            call_type=3,
+            direction="inbound",
+            status="ringing",
+            zalo_from_id=123456,
+            zalo_to_id=777666555,
+            zrtc_token=0x11223344,
+            remote_rtp_addr=("203.12.252.6", 4200),
+            zrtc_selected_server=("203.12.252.6", 4200),
+            local_rtp_address="1.2.3.4:51000",
+            local_rtcp_address="1.2.3.4:51000",
+            signaling_data={"session": "999333_0_401", "_keepalive_started": True},
+        )
+        mock_transport = MagicMock()
+        sess.udp_transport = mock_transport
+        sess.broadcast_json = AsyncMock()
+
+        with patch.dict(calls._CALL_SESSIONS, {sess.session_id: sess}, clear=True), \
+             patch.object(calls, "load_zca_auth", new_callable=AsyncMock, return_value={"own_id": "123456"}), \
+             patch.object(calls, "send_zca_call_signal", new_callable=AsyncMock, return_value={"ok": True}) as signal, \
+             patch.object(calls, "_media_watchdog_loop", new_callable=AsyncMock):
+
+            res = await calls.perform_call_action(sess.session_id, "accept")
+            assert res.status == "connected"
+            assert res.connected_at is not None
+            assert res._video_bridge is not None  # Video bridge khởi tạo cho inbound Video Call
+            signal.assert_awaited_once()
+            _, sig_code, sig_payload = signal.call_args.args
+            assert sig_code == 11303
+            assert sig_payload["status"] == 0
+            assert sig_payload["callerId"] == "777666555"
+            assert sig_payload["callId"] == 999333
+            assert sig_payload["session"] == "999333_0_401"
+            ext = json.loads(sig_payload["extendData"])
+            assert ext["packetMode"] == 2
+            assert ext["callType"] == 1
+            assert ext["video"]["codec"] == [{"name": "h264", "payload": 97}]
+            res.close_media()
+
+        # Test reject
+        sess2 = calls.ZaloCallSession(
+            session_id="zcall_in_reject",
+            account_id="123456",
+            call_id=999334,
+            callee_id="777666555",
+            call_type=1,
+            direction="inbound",
+            status="ringing",
+            zalo_from_id=123456,
+            zrtc_token=0x11223344,
+            remote_rtp_addr=("203.12.252.6", 4200),
+            signaling_data={"session": "999334_0_401"},
+        )
+        sess2.udp_transport = MagicMock()
+        sess2.broadcast_json = AsyncMock()
+        with patch.dict(calls._CALL_SESSIONS, {sess2.session_id: sess2}, clear=True), \
+             patch.object(calls, "load_zca_auth", new_callable=AsyncMock, return_value={"own_id": "123456"}), \
+             patch.object(calls, "send_zca_call_signal", new_callable=AsyncMock, return_value={"ok": True}) as signal, \
+             patch.object(calls, "_record_session_kpi_and_history", new_callable=AsyncMock):
+
+            res2 = await calls.perform_call_action(sess2.session_id, "reject", result_code="noanswer")
+            assert res2.status == "rejected"
+            assert res2.udp_transport is None
+            signal.assert_awaited_once()
+            _, sig_code, sig_payload = signal.call_args.args
+            assert sig_code == 11303
+            assert sig_payload["status"] == 3
+
+    asyncio.run(run())
+
+
+def test_inbound_caller_cancel_closes_media_and_clears_active_incoming():
+    async def run():
+        sess = calls.ZaloCallSession(
+            session_id="zcall_in_cancel",
+            account_id="123456",
+            call_id=444555,
+            callee_id="777666555",
+            call_type=1,
+            direction="inbound",
+            status="ringing",
+            zalo_from_id=123456,
+            zrtc_token=0x11223344,
+            remote_rtp_addr=("203.12.252.6", 4200),
+        )
+        sess.udp_transport = MagicMock()
+        sess.broadcast_json = AsyncMock()
+
+        with patch.dict(calls._CALL_SESSIONS, {sess.session_id: sess}, clear=True), \
+             patch.object(calls, "_record_session_kpi_and_history", new_callable=AsyncMock):
+            assert len(calls.get_active_incoming_calls("123456")) == 1
+            await calls.handle_incoming_voip_signal(
+                account_id="123456",
+                act="cancel",
+                mapped_status="cancelled",
+                call_id=444555,
+                partner_id="777666555",
+                data={},
+            )
+            assert sess.status == "cancelled"
+            assert sess.udp_transport is None
+            assert calls.get_active_incoming_calls("123456") == []
+
+    asyncio.run(run())

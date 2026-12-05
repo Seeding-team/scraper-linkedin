@@ -1518,6 +1518,8 @@ export interface ZaloDirectCallSession {
   callee_id: string;
   phone_number?: string | null;
   customer_name?: string | null;
+  caller_avatar?: string | null;
+  direction?: "outbound" | "inbound";
   call_type: number;
   call_id: number;
   status:
@@ -1529,7 +1531,8 @@ export interface ZaloDirectCallSession {
     | "cancelled"
     | "failed"
     | "privacy_blocked"
-    | "rejected";
+    | "rejected"
+    | "busy";
   error?: string | null;
   warning?: string | null;
   codec: string;
@@ -1597,9 +1600,23 @@ export function getZaloDirectCallStatus(
   );
 }
 
+export function getIncomingZaloCalls(
+  accountId = "default",
+): Promise<{ ok: boolean; calls: ZaloDirectCallSession[] }> {
+  const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+  return requestJson<{ ok: boolean; calls: ZaloDirectCallSession[] }>(
+    `/api/all-platform/zalo/conversations/call/incoming${qs}`,
+    {
+      method: "GET",
+      headers: buildHeaders({ "X-User-ID": accountId }),
+    },
+    10000,
+  );
+}
+
 export function controlZaloDirectCall(
   sessionId: string,
-  action: "cancel" | "end" | "mark_connected",
+  action: "cancel" | "end" | "mark_connected" | "accept" | "reject" | "busy",
   resultCode = "called",
   accountId = "default",
 ): Promise<{ ok: boolean; session: ZaloDirectCallSession }> {
