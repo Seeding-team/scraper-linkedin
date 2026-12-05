@@ -86,15 +86,25 @@ jobs:
       - name: Ap dung container moi
         run: |
           docker compose up -d --force-recreate frontend backend
-          sleep 5
-          docker compose restart router
+          for i in $(seq 1 20); do
+            if docker exec seeding-backend curl -sf -o /dev/null http://127.0.0.1:8000/health; then
+              echo "Backend healthy after ${i}x3s"
+              break
+            fi
+            sleep 3
+          done
+          docker compose up -d --force-recreate router
           docker image prune -f
 
       - name: Kiem tra healthcheck
         run: |
-          sleep 6
+          sleep 4
           curl -sf -o /dev/null http://localhost:8080/ || (echo "Frontend khong phan hoi" && exit 1)
-          curl -sf -o /dev/null http://localhost:8080/api/all-platform/auth/me || echo "Luu y: auth/me khong phai 200 (co the do chua dang nhap, khong tinh la loi)"
+          if ! curl -sf -o /dev/null "http://localhost:8080/api/all-platform/zalo/conversations/call-health?account_id=zl_f2c46742"; then
+            echo "Backend khong phan hoi qua router! Logs seeding-backend:"
+            docker logs --tail 80 seeding-backend || true
+            exit 1
+          fi
 
       # Su co thuc te 2026-09-21: docker build cache tich luy toi 23.5GB (khong
       # ai prune) lam / day 100% (218MB con trong), runner khong ghi noi log
