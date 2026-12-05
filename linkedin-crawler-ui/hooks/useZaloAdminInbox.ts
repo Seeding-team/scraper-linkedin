@@ -739,13 +739,22 @@ export function useZaloAdminInbox() {
       return;
     }
 
-    void getIncomingZaloCalls(selectedAccountId)
-      .then((res) => {
-        if (selectedAccountIdRef.current !== selectedAccountId) return;
-        const first = Array.isArray(res?.calls) && res.calls.length > 0 ? res.calls[0] : null;
-        if (first) setIncomingCall(first);
-      })
-      .catch(() => {});
+    const pollIncomingCalls = () => {
+      void getIncomingZaloCalls(selectedAccountId)
+        .then((res) => {
+          if (selectedAccountIdRef.current !== selectedAccountId) return;
+          const first = Array.isArray(res?.calls) && res.calls.length > 0 ? res.calls[0] : null;
+          if (first) {
+            setIncomingCall(first);
+          } else {
+            setIncomingCall((cur) => (cur && cur.status === "ringing" ? null : cur));
+          }
+        })
+        .catch(() => {});
+    };
+
+    pollIncomingCalls();
+    const incomingPollTimer = setInterval(pollIncomingCalls, 2500);
 
     const voipRefreshTimers: ReturnType<typeof setTimeout>[] = [];
     const clearVoipTimers = () => {
@@ -947,6 +956,7 @@ export function useZaloAdminInbox() {
     }
 
     return () => {
+      clearInterval(incomingPollTimer);
       clearVoipTimers();
       setSseConnected(false);
       sseRef.current?.close();

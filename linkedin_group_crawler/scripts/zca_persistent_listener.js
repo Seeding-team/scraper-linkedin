@@ -1397,11 +1397,19 @@ async function login(auth) {
   if (!cookie || !auth.imei || !auth.userAgent) {
     throw new Error("Missing ZCA auth fields: cookies, imei, userAgent");
   }
-  const zalo = new Zalo({
+  const zaloOptions = {
     selfListen: true,
     checkUpdate: false,
     logging: false,
-  });
+  };
+  const proxyUrl = String(process.env.ZALO_PROXY_URL || "").trim();
+  if (proxyUrl) {
+    const { createZcaClientOptions } = require("./zca_qr_login");
+    const proxyClientOpts = createZcaClientOptions(auth.userAgent, proxyUrl);
+    if (proxyClientOpts.agent) zaloOptions.agent = proxyClientOpts.agent;
+    if (proxyClientOpts.polyfill) zaloOptions.polyfill = proxyClientOpts.polyfill;
+  }
+  const zalo = new Zalo(zaloOptions);
   return await zalo.login({
     cookie,
     imei: auth.imei,
@@ -1456,16 +1464,50 @@ async function main() {
     return;
   }
 
-  // Hook bảo đảm 100% bắt trọn sự kiện VoIP (cmd 601 + 602 act_type 'voip' -> answer, ringring, endcall...)
+  // Hook bảo đảm 100% bắt trọn sự kiện VoIP (cmd 601, 602, 603, 604 act_type 'voip' | 'call' -> request, answer, ringring, endcall...)
   // Dùng readUInt16LE(1) chuẩn Little-Endian của Zalo WS (trùng khớp listen.cjs getHeader) và chống emit trùng.
+  // Đồng thời gửi KEEP_ACTIVE (cmd=2, subCmd=2), PING_ACTIVE (cmd=4), và pull 603/604 theo chuẩn app.asar Zalo PC.
   function ensureVoipListenerHook(l) {
     if (!l || l.__voipHooked) return;
     l.__voipHooked = true;
     let voipEmitSeq = 0;
+    let activeKeepAliveTimer = null;
+    const clearActiveKeepAlive = () => {
+      if (activeKeepAliveTimer) {
+        clearInterval(activeKeepAliveTimer);
+        activeKeepAliveTimer = null;
+      }
+    };
+    const sendWsSafe = (payload, requireId = false) => {
+      try {
+        if (l.ws && l.ws.readyState === 1 && typeof l.sendWs === "function") {
+          l.sendWs(payload, requireId);
+        }
+      } catch (_) {}
+    };
+    const sendActiveHeartbeat = () => {
+      const now = Date.now();
+      sendWsSafe({ version: 1, cmd: 2, subCmd: 2, data: { eventId: now, status: 1 } }, false);
+      sendWsSafe({ version: 1, cmd: 4, subCmd: 0, data: { at: now } }, false);
+    };
     const origEmit = l.emit.bind(l);
     l.emit = function (evName, ...rest) {
       if (evName === "voip") voipEmitSeq += 1;
+      if (evName === "disconnected" || evName === "closed") clearActiveKeepAlive();
       return origEmit(evName, ...rest);
+    };
+    const parseJsonLoose = (val) => {
+      if (val && typeof val === "object") return val;
+      if (typeof val !== "string" || !val.trim()) return null;
+      try {
+        return JSON.parse(val);
+      } catch (_) {
+        try {
+          return JSON.parse(`{${val}}`);
+        } catch (_2) {
+          return null;
+        }
+      }
     };
     const origStart = l.start.bind(l);
     l.start = function (opts) {
@@ -1475,12 +1517,21 @@ async function main() {
         const prevOnMessage = this.ws.onmessage;
         this.ws.onmessage = async (event) => {
           const seqBefore = voipEmitSeq;
+          const hadCipherKey = Boolean(this.cipherKey);
           if (prevOnMessage) {
             try {
               await prevOnMessage.call(this.ws, event);
             } catch (err) {
               debugLog("prev_onmessage_error", { error: String(err) });
             }
+          }
+          // Ngay khi nhận cipherKey (cmd=1, subCmd=1), kéo queue 603/604 và bật PING_ACTIVE + KEEP_ACTIVE 25s
+          if (!hadCipherKey && this.cipherKey) {
+            sendActiveHeartbeat();
+            sendWsSafe({ version: 1, cmd: 603, subCmd: 0, data: { first: true, lastId: 1, preIds: [] } }, true);
+            sendWsSafe({ version: 1, cmd: 604, subCmd: 0, data: { first: true, lastId: 1, preIds: [] } }, true);
+            clearActiveKeepAlive();
+            activeKeepAliveTimer = setInterval(sendActiveHeartbeat, 25000);
           }
           // Nếu vendor/zca-js đã emit sự kiện voip trong prevOnMessage thì không phát trùng lần 2
           if (voipEmitSeq > seqBefore) return;
@@ -1489,7 +1540,7 @@ async function main() {
             if (data && typeof data === "object" && Buffer.isBuffer(data) && data.length > 4 && this.cipherKey) {
               const header = data.subarray(0, 4);
               const cmd = header.readUInt16LE(1);
-              if (cmd === 601 || cmd === 602) {
+              if (cmd === 601 || cmd === 602 || cmd === 603 || cmd === 604) {
                 const text = new TextDecoder("utf-8").decode(data.subarray(4));
                 if (text) {
                   const json = JSON.parse(text);
@@ -1498,21 +1549,34 @@ async function main() {
                   try {
                     const utilsCjs = require(path.resolve(__dirname, "../node_modules/zca-js/dist/cjs/utils.cjs"));
                     decodeFunc = utilsCjs.decodeEventData;
-                  } catch (_) {}
+                  } catch (_) {
+                    try {
+                      const utilsVendor = require(path.resolve(__dirname, "../vendor/zca-js/dist/cjs/utils.cjs"));
+                      decodeFunc = utilsVendor.decodeEventData;
+                    } catch (_2) {}
+                  }
                   if (typeof decodeFunc === "function") {
                     const dec = await decodeFunc(json, this.cipherKey);
-                    const ctrls = (dec && dec.data && (dec.data.controls || dec.data.actions)) || [];
-                    for (const c of ctrls) {
-                      const ct = c.content || c || {};
-                      if (ct.act_type === "voip") {
-                        let d = ct.data;
-                        if (typeof d === "string") {
-                          try { d = JSON.parse(d); } catch (_) {}
-                        }
+                    const decData = (dec && dec.data) || {};
+                    const ctrls = [];
+                    if (Array.isArray(decData.controls)) ctrls.push(...decData.controls);
+                    if (Array.isArray(decData.actions)) ctrls.push(...decData.actions);
+                    if (Array.isArray(decData.voip)) ctrls.push(...decData.voip);
+                    if (decData.act_type === "voip" || decData.act_type === "call") ctrls.push(decData);
+                    for (const rawItem of ctrls) {
+                      const itemObj = parseJsonLoose(rawItem) || rawItem;
+                      if (!itemObj || typeof itemObj !== "object") continue;
+                      const rawContent = itemObj.content !== undefined ? itemObj.content : itemObj;
+                      const ct = parseJsonLoose(rawContent) || rawContent;
+                      if (!ct || typeof ct !== "object") continue;
+                      if (ct.act_type === "voip" || ct.act_type === "call") {
+                        const d = parseJsonLoose(ct.data) || (typeof ct.data === "object" ? ct.data : {});
+                        debugLog("voip_ws_emitted", { cmd, act: ct.act, act_type: ct.act_type });
                         l.emit("voip", {
                           act: ct.act,
                           act_type: ct.act_type,
                           data: d || {},
+                          raw: ct,
                         });
                       }
                     }
