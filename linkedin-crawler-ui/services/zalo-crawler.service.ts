@@ -1514,6 +1514,7 @@ export function getConversationPhone(
 export interface ZaloDirectCallSession {
   session_id: string;
   account_id: string;
+  account_label?: string | null;
   conversation_id: string;
   callee_id: string;
   phone_number?: string | null;
@@ -1601,14 +1602,14 @@ export function getZaloDirectCallStatus(
 }
 
 export function getIncomingZaloCalls(
-  accountId = "default",
+  accountId = "all",
 ): Promise<{ ok: boolean; calls: ZaloDirectCallSession[] }> {
   const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
   return requestJson<{ ok: boolean; calls: ZaloDirectCallSession[] }>(
     `/api/all-platform/zalo/conversations/call/incoming${qs}`,
     {
       method: "GET",
-      headers: buildHeaders({ "X-User-ID": accountId }),
+      headers: buildHeaders({ "X-User-ID": accountId || "default" }),
     },
     10000,
   );

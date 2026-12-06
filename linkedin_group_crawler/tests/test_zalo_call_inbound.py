@@ -273,3 +273,139 @@ def test_inbound_caller_cancel_closes_media_and_clears_active_incoming():
             assert calls.get_active_incoming_calls("123456") == []
 
     asyncio.run(run())
+
+
+
+def test_inbound_answered_elsewhere_stops_web_ringing_without_zrtc_end_call():
+    async def run():
+        sess = calls.ZaloCallSession(
+            session_id="zcall_in_elsewhere",
+            account_id="123456",
+            call_id=555666,
+            callee_id="777666555",
+            call_type=1,
+            direction="inbound",
+            status="ringing",
+            zalo_from_id=123456,
+            zrtc_token=0x11223344,
+            remote_rtp_addr=("203.12.252.6", 4200),
+            signaling_data={"session": "555666_0_401"},
+        )
+        sess.udp_transport = MagicMock()
+        sess.broadcast_json = AsyncMock()
+        close_calls = []
+        orig_close = sess.close_media
+
+        def _spy_close_media(*, send_zrtc_end: bool = True):
+            close_calls.append(send_zrtc_end)
+            return orig_close(send_zrtc_end=send_zrtc_end)
+
+        sess.close_media = _spy_close_media
+
+        with patch.dict(calls._CALL_SESSIONS, {sess.session_id: sess}, clear=True), \
+             patch.object(calls, "send_zca_call_signal", new_callable=AsyncMock) as signal:
+            res = await calls.handle_incoming_voip_signal(
+                account_id="123456",
+                act="answer",
+                mapped_status="connected",
+                call_id=555666,
+                partner_id="777666555",
+                data={"status": "0"},
+            )
+            assert res is sess
+            assert sess.status == "ended"
+            assert "thiết bị" in (sess.warning or "")
+            assert close_calls == [False]  # Không gửi cmd=3 ZRTPEndCall làm rớt ĐT
+            assert signal.await_count == 0  # Không gửi 11304 AnswerAck
+            assert calls.get_active_incoming_calls("123456") == []
+            sess.broadcast_json.assert_awaited()
+            bcast_payload = sess.broadcast_json.call_args.args[0]
+            assert bcast_payload.get("answered_elsewhere") is True
+
+    asyncio.run(run())
+
+
+def test_get_active_incoming_calls_multi_account_rbac_filter():
+    s_a = calls.ZaloCallSession(
+        session_id="zcall_in_acc_a",
+        account_id="zl_acc_a",
+        call_id=1001,
+        callee_id="cust_1",
+        call_type=1,
+        direction="inbound",
+        status="ringing",
+    )
+    s_b = calls.ZaloCallSession(
+        session_id="zcall_in_acc_b",
+        account_id="zl_acc_b",
+        call_id=1002,
+        callee_id="cust_2",
+        call_type=3,
+        direction="inbound",
+        status="ringing",
+    )
+    with patch.dict(calls._CALL_SESSIONS, {s_a.session_id: s_a, s_b.session_id: s_b}, clear=True):
+        only_b = calls.get_active_incoming_calls("all", allowed_account_ids=["zl_acc_b"])
+        assert [c["account_id"] for c in only_b] == ["zl_acc_b"]
+
+        both = calls.get_active_incoming_calls("all", allowed_account_ids=None)
+        assert {c["account_id"] for c in both} == {"zl_acc_a", "zl_acc_b"}
+
+        empty = calls.get_active_incoming_calls("all", allowed_account_ids=[])
+        assert empty == []
+
+
+def test_inbound_video_accept_requests_keyframe_and_sends_11303_video_extend():
+    async def run():
+        sess = calls.ZaloCallSession(
+            session_id="zcall_in_vid_pli",
+            account_id="123456",
+            call_id=777999,
+            callee_id="888777666",
+            call_type=3,
+            direction="inbound",
+            status="ringing",
+            zalo_from_id=123456,
+            zalo_to_id=888777666,
+            zrtc_token=0x22334455,
+            remote_rtp_addr=("203.12.252.6", 4200),
+            zrtc_selected_server=("203.12.252.6", 4200),
+            local_rtp_address="1.2.3.4:51002",
+            local_rtcp_address="1.2.3.4:51002",
+            signaling_data={"session": "777999_0_401", "_keepalive_started": True},
+        )
+        sess.udp_transport = MagicMock()
+        sess.broadcast_json = AsyncMock()
+        keyframe_called = []
+
+        def _spy_keyframe():
+            keyframe_called.append(True)
+
+        sess.request_remote_video_keyframe = _spy_keyframe
+
+        async def _fake_signal_with_echo(auth, sig_code, payload):
+            # Giả lập echo answer(status=0) quay lại trong lúc đang await 11303
+            echo_res = await calls.handle_incoming_voip_signal(
+                account_id="123456",
+                act="answer",
+                mapped_status="connected",
+                call_id=777999,
+                partner_id="888777666",
+                data={"status": "0"},
+            )
+            assert echo_res is sess
+            assert sess.status == "ringing"  # Không bị answered_elsewhere đánh sập
+            return {"ok": True}
+
+        with patch.dict(calls._CALL_SESSIONS, {sess.session_id: sess}, clear=True), \
+             patch.object(calls, "load_zca_auth", new_callable=AsyncMock, return_value={"own_id": "123456"}), \
+             patch.object(calls, "send_zca_call_signal", side_effect=_fake_signal_with_echo), \
+             patch.object(calls, "_media_watchdog_loop", new_callable=AsyncMock):
+            res = await calls.perform_call_action(sess.session_id, "accept")
+            assert res.status == "connected"
+            assert "_web_accepting" not in res.signaling_data
+            assert res._video_bridge is not None
+            assert keyframe_called == [True]
+            res.close_media()
+
+    asyncio.run(run())

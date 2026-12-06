@@ -47,6 +47,41 @@ const emptySubscribe = () => () => {};
 const getClientSnapshot = () => true;
 const getServerSnapshot = () => false;
 
+// Singleton AudioContext toàn cục: tự động unlock ở lần tương tác đầu tiên
+// (click/keydown/touchstart) ở bất kỳ trang nào để khi có cuộc gọi đến chuông nổ ngay.
+let sharedRingtoneCtx: AudioContext | null = null;
+let sharedUnlockerInstalled = false;
+
+export function getUnlockedRingtoneAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedRingtoneCtx || sharedRingtoneCtx.state === "closed") {
+    try {
+      sharedRingtoneCtx = new AudioCtx();
+    } catch {
+      return null;
+    }
+  }
+  return sharedRingtoneCtx;
+}
+
+export function ensureGlobalRingtoneAudioUnlocked(): void {
+  if (typeof window === "undefined" || sharedUnlockerInstalled) return;
+  sharedUnlockerInstalled = true;
+  const unlock = () => {
+    const ctx = getUnlockedRingtoneAudioContext();
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener("pointerdown", unlock, { passive: true });
+  window.addEventListener("keydown", unlock, { passive: true });
+  window.addEventListener("touchstart", unlock, { passive: true });
+}
+
 /**
  * Hiển thị Popup cuộc gọi đến + phát nhạc chuông 2 âm sắc bằng Web Audio API
  * (không phụ thuộc file âm thanh ngoài, tự mở khóa khi trình duyệt chặn autoplay).
@@ -75,15 +110,19 @@ export function IncomingZaloCallBanner({
 
   // Phát chuông Web Audio API lặp lại mỗi 2.6s khi có incomingCall
   useEffect(() => {
+    ensureGlobalRingtoneAudioUnlocked();
+
     const stopRingtone = () => {
       if (ringIntervalRef.current) {
         clearInterval(ringIntervalRef.current);
         ringIntervalRef.current = null;
       }
-      if (audioCtxRef.current) {
+      if (audioCtxRef.current && audioCtxRef.current !== sharedRingtoneCtx) {
         const ctx = audioCtxRef.current;
         audioCtxRef.current = null;
         void ctx.close().catch(() => {});
+      } else {
+        audioCtxRef.current = null;
       }
     };
 
@@ -94,9 +133,6 @@ export function IncomingZaloCallBanner({
 
     let cancelled = false;
     const sid = incomingCall.session_id;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 
     const playBurst = (ctx: AudioContext) => {
       if (cancelled || ctx.state !== "running") return;
@@ -134,9 +170,9 @@ export function IncomingZaloCallBanner({
       }
     };
 
-    if (AudioCtx) {
+    const ctx = getUnlockedRingtoneAudioContext();
+    if (ctx) {
       try {
-        const ctx = new AudioCtx();
         audioCtxRef.current = ctx;
 
         const tryStartRing = () => {
@@ -177,6 +213,7 @@ export function IncomingZaloCallBanner({
         };
         window.addEventListener("pointerdown", unlockOnGesture, { passive: true });
         window.addEventListener("keydown", unlockOnGesture, { passive: true });
+        window.addEventListener("touchstart", unlockOnGesture, { passive: true });
 
         // Gửi thông báo Desktop nếu user đã cấp quyền Notification
         if (typeof Notification !== "undefined" && Notification.permission === "granted") {
@@ -198,6 +235,7 @@ export function IncomingZaloCallBanner({
           cancelled = true;
           window.removeEventListener("pointerdown", unlockOnGesture);
           window.removeEventListener("keydown", unlockOnGesture);
+          window.removeEventListener("touchstart", unlockOnGesture);
           stopRingtone();
         };
       } catch {

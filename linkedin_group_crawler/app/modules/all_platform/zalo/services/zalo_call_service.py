@@ -9,7 +9,7 @@ import struct
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from fastapi import WebSocket
 from loguru import logger
@@ -2035,6 +2035,7 @@ async def perform_call_action(
         )
 
         if auth and session.callee_id:
+            session.signaling_data["_web_accepting"] = True
             try:
                 ans_res = await send_zca_call_signal(
                     auth,
@@ -2061,8 +2062,13 @@ async def perform_call_action(
         if session.connected_at is None:
             session.connected_at = time.time()
         session.status = "connected"
+        session.signaling_data.pop("_web_accepting", None)
         if session.is_video_call:
             session._get_or_create_video_bridge()
+            try:
+                session.request_remote_video_keyframe()
+            except Exception:
+                pass
 
         if not session.signaling_data.get("_keepalive_started"):
             session.signaling_data["_keepalive_started"] = True
@@ -2468,13 +2474,29 @@ async def _create_inbound_call_session(
     return session
 
 
-def get_active_incoming_calls(account_id: str) -> List[Dict[str, Any]]:
-    """Trả về các cuộc gọi đến đang đổ chuông (chưa quá 65s) để UI đồng bộ khi mở/F5."""
+def get_active_incoming_calls(
+    account_id: Optional[str] = None,
+    *,
+    allowed_account_ids: Optional[Iterable[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Trả về các cuộc gọi đến đang đổ chuông (chưa quá 65s) để UI đồng bộ khi mở/F5.
+
+    Hỗ trợ truy vấn 1 tài khoản cụ thể HOẶC toàn bộ tài khoản được phép (`account_id="all"`).
+    """
     acc = (account_id or "").strip().lower()
+    is_all_mode = acc in ("", "all", "*")
+    allowed_set: Optional[Set[str]] = None
+    if allowed_account_ids is not None:
+        allowed_set = {str(a).strip().lower() for a in allowed_account_ids if str(a).strip()}
+
     now = time.time()
     active: List[Dict[str, Any]] = []
     for s in reversed(list(_CALL_SESSIONS.values())):
-        if s.account_id.strip().lower() != acc:
+        s_acc = s.account_id.strip().lower()
+        if is_all_mode:
+            if allowed_set is not None and s_acc not in allowed_set:
+                continue
+        elif s_acc != acc:
             continue
         if s.direction != "inbound" or s.status != "ringing":
             continue
@@ -2622,6 +2644,44 @@ async def handle_incoming_voip_signal(
         if matched.status != "connected":
             matched.status = "ringing"
     elif mapped_status == "connected":
+        # Guard riêng cho cuộc gọi ĐẾN (inbound):
+        # Nếu đang ringing mà có `answer(status=0)` từ Zalo WS (khi Web KHÔNG bấm Nghe),
+        # tức là user đã nhấc máy trên điện thoại / Zalo PC khác -> tắt chuông Web êm,
+        # TUYỆT ĐỐI KHÔNG gửi cmd=3 ZRTPEndCall để tránh làm rớt cuộc gọi đang nghe trên ĐT!
+        if matched.direction == "inbound":
+            if act in ("answerack", "answer_ack"):
+                logger.info(
+                    f"[VOIP-INBOUND] Received {act} for session={matched.session_id} status={matched.status}"
+                )
+                return matched
+            if (
+                matched.status == "ringing"
+                and not matched.signaling_data.get("_web_accepting")
+                and act in ("answer", "answer_call", "accept_call", "accept", "group_answer")
+            ):
+                matched.status = "ended"
+                matched.warning = "Cuộc gọi đã được nghe trên thiết bị Zalo khác."
+                matched.ended_at = time.time()
+                matched.close_media(send_zrtc_end=False)
+                asyncio.create_task(
+                    notify_zrtc_worker_event(matched.zrtc_worker_id, "end_call", {"session_id": matched.session_id})
+                )
+                logger.info(
+                    f"[VOIP-INBOUND] Answered on another Zalo device (act={act}) -> stopping Web ringtone for session={matched.session_id}"
+                )
+                await matched.broadcast_json(
+                    {
+                        "type": "call_state",
+                        "voip_act": act,
+                        "answered_elsewhere": True,
+                        "session": matched.to_dict(),
+                        **matched.to_dict(),
+                    }
+                )
+                return matched
+            if matched.status == "connected":
+                return matched
+
         # CHỐT CHẶN: Chỉ chấp nhận chuyển sang connected khi:
         # 1. Khách hàng thực sự bấm nghe: act == "answer" VÀ raw_status == "0"
         # 2. Hoặc có lệnh thao tác chủ động: act in ("mark_connected", "accept_call", "accept")

@@ -472,12 +472,71 @@ async def start_zalo_direct_call_endpoint(
 @router.get("/call/incoming")
 async def get_zalo_incoming_calls_endpoint(
     account_id: Optional[str] = Query(None),
+    account_ids: Optional[str] = Query(None, description="Danh sách account_id phân cách bởi dấu phẩy hoặc dùng account_id=all"),
     x_user_id: str = Header("default", alias="X-User-ID"),
+    authenticated_email: Optional[str] = Depends(get_authenticated_caller_email),
 ):
-    """Lấy danh sách cuộc gọi đến đang đổ chuông của tài khoản Zalo để đồng bộ UI."""
+    """Lấy danh sách cuộc gọi đến đang đổ chuông (hỗ trợ 1 nick hoặc toàn bộ nick được phân quyền khi account_id=all)."""
     from app.modules.all_platform.zalo.services.zalo_call_service import (
         get_active_incoming_calls,
     )
+
+    raw_acc = (account_id or "").strip().lower()
+    if raw_acc in ("all", "*") or (not raw_acc and account_ids):
+        from app.modules.all_platform.zalo.api.routes.events import (
+            _resolve_accounts_for_caller,
+        )
+        from app.modules.all_platform.zalo.services.supabase_service import (
+            get_user_role,
+        )
+
+        caller_email = (authenticated_email or "").strip().lower()
+        caller_role = await get_user_role(caller_email) if caller_email else "member"
+        caller_id = _normalize_user_id(x_user_id)
+        try:
+            authorized_accounts = await _resolve_accounts_for_caller(
+                caller_id,
+                caller_email,
+                caller_role,
+            )
+        except Exception as exc:
+            logger.debug(f"get_zalo_incoming_calls resolve accounts error: {exc}")
+            authorized_accounts = []
+
+        label_map: Dict[str, str] = {}
+        auth_ids: set[str] = set()
+        for acc in authorized_accounts or []:
+            aid = str(acc.get("account_id") or "").strip().lower()
+            if not aid:
+                continue
+            auth_ids.add(aid)
+            lbl = str(
+                acc.get("label") or acc.get("owner_name") or acc.get("phone") or acc.get("account_id") or ""
+            ).strip()
+            if lbl:
+                label_map[aid] = lbl
+
+        requested_filter = {
+            part.strip().lower()
+            for part in (account_ids or "").split(",")
+            if part.strip()
+        }
+
+        allowed_ids: Optional[List[str]]
+        if caller_role == "admin":
+            allowed_ids = list(requested_filter) if requested_filter else None
+        else:
+            effective = auth_ids & requested_filter if requested_filter else auth_ids
+            if not effective:
+                return {"ok": True, "calls": []}
+            allowed_ids = list(effective)
+
+        calls = get_active_incoming_calls("all", allowed_account_ids=allowed_ids)
+        for c in calls:
+            c_acc = str(c.get("account_id") or "").strip().lower()
+            if c_acc and c_acc in label_map and not c.get("account_label"):
+                c["account_label"] = label_map[c_acc]
+        return {"ok": True, "calls": calls}
 
     user_id = _normalize_user_id(account_id or x_user_id)
     return {"ok": True, "calls": get_active_incoming_calls(user_id)}

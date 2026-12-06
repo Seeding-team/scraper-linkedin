@@ -826,6 +826,16 @@ export function ZaloCallModal({
         ws.binaryType = "arraybuffer";
         callWsRef.current = ws;
 
+        ws.onopen = () => {
+          if ((session.call_type === 2 || session.call_type === 3) && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: "request_keyframe" }));
+            } catch {
+              /* ignore */
+            }
+          }
+        };
+
         ws.onmessage = (ev) => {
           if (typeof ev.data === "string") {
             try {

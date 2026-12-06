@@ -22,9 +22,7 @@ import {
   sendZaloVoiceMessage,
   reactToZaloMessage,
   restartZaloAccountListener,
-  getIncomingZaloCalls,
   type BuildZaloRealtimeStreamOptions,
-  type ZaloDirectCallSession,
   type ZaloReplyToPayload,
 } from "@/services/zaloCrawlerService";
 import { allPlatformKpiService, zaloInboxShareService } from "@/services/all-platform.service";
@@ -199,11 +197,10 @@ export function useZaloAdminInbox() {
   const [groupMembers, setGroupMembers] = useState<ZaloGroupMembersResponse | null>(null);
   const [loadingGroupMembers, setLoadingGroupMembers] = useState(false);
 
-  // ── Error & Toast & Inbound Call ───────────────────────────────────────────
+  // ── Error & Toast ──────────────────────────────────────────────────────────
   const [error, setError] = useState<string | null>(null);
   const [savingNoteConv, setSavingNoteConv] = useState("");
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
-  const [incomingCall, setIncomingCall] = useState<ZaloDirectCallSession | null>(null);
 
   // ── Refs ────────────────────────────────────────────────────────────────────
   const [sseConnected, setSseConnected] = useState(false);
@@ -739,23 +736,6 @@ export function useZaloAdminInbox() {
       return;
     }
 
-    const pollIncomingCalls = () => {
-      void getIncomingZaloCalls(selectedAccountId)
-        .then((res) => {
-          if (selectedAccountIdRef.current !== selectedAccountId) return;
-          const first = Array.isArray(res?.calls) && res.calls.length > 0 ? res.calls[0] : null;
-          if (first) {
-            setIncomingCall(first);
-          } else {
-            setIncomingCall((cur) => (cur && cur.status === "ringing" ? null : cur));
-          }
-        })
-        .catch(() => {});
-    };
-
-    pollIncomingCalls();
-    const incomingPollTimer = setInterval(pollIncomingCalls, 2500);
-
     const voipRefreshTimers: ReturnType<typeof setTimeout>[] = [];
     const clearVoipTimers = () => {
       while (voipRefreshTimers.length > 0) {
@@ -837,40 +817,10 @@ export function useZaloAdminInbox() {
         if (payloadType === "voip_signal") {
           const act = String(payload.act || "").toLowerCase();
           const status = String(payload.status || "").toLowerCase();
-          if (act === "request" || act === "group_request" || status === "incoming") {
-            const sessObj =
-              payload.session && typeof payload.session === "object"
-                ? (payload.session as ZaloDirectCallSession)
-                : null;
-            if (sessObj && sessObj.session_id) {
-              setIncomingCall(sessObj);
-            } else {
-              void getIncomingZaloCalls(selectedAccountIdRef.current)
-                .then((res) => {
-                  const first = Array.isArray(res?.calls) && res.calls.length > 0 ? res.calls[0] : null;
-                  if (first) setIncomingCall(first);
-                })
-                .catch(() => {});
-            }
-            showToast("📞 Có cuộc gọi đến trên Zalo", true);
-          }
           if (
             ["cancel", "reject", "endcall", "end_call", "busy"].includes(act) ||
             ["cancelled", "rejected", "ended", "busy"].includes(status)
           ) {
-            setIncomingCall((cur) => {
-              if (!cur) return null;
-              const sid = typeof payload.session_id === "string" ? payload.session_id : "";
-              const cid = payload.call_id;
-              if (
-                (sid && cur.session_id === sid) ||
-                (cid != null && String(cur.call_id) === String(cid)) ||
-                (!sid && cid == null)
-              ) {
-                return null;
-              }
-              return cur;
-            });
             // Zalo thường đẩy tin nhắn thẻ cuộc gọi (recommened.misscall / calltime) sau tín hiệu kết thúc 1-3s
             voipRefreshTimers.push(
               setTimeout(() => {
@@ -956,13 +906,12 @@ export function useZaloAdminInbox() {
     }
 
     return () => {
-      clearInterval(incomingPollTimer);
       clearVoipTimers();
       setSseConnected(false);
       sseRef.current?.close();
       sseRef.current = null;
     };
-  }, [selectedAccountId, loadMessages, loadConversations, showToast]);
+  }, [selectedAccountId, loadMessages, loadConversations]);
 
   // ─────────────────────────────────────────────────────────────────────────────
   // KPI verified counts load
@@ -1815,11 +1764,6 @@ export function useZaloAdminInbox() {
     return memberAccounts.find((g) => g.ownerId === selectedOwnerId);
   }, [memberAccounts, selectedOwnerId]);
 
-  const activeIncomingCall =
-    incomingCall && selectedAccountId && incomingCall.account_id === selectedAccountId
-      ? incomingCall
-      : null;
-
   return {
     role,
     leaderEmail,
@@ -1938,11 +1882,9 @@ export function useZaloAdminInbox() {
     isReconnecting,
     reconnectAccount,
 
-    // Toast & Inbound Call
+    // Toast
     toast,
     showToast,
-    incomingCall: activeIncomingCall,
-    setIncomingCall,
     error,
     setError,
     archiveReading: viewMode === "archive",

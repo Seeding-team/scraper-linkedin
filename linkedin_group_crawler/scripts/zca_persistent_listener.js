@@ -1496,6 +1496,13 @@ async function main() {
       if (evName === "disconnected" || evName === "closed") clearActiveKeepAlive();
       return origEmit(evName, ...rest);
     };
+    if (typeof l.stop === "function") {
+      const origStop = l.stop.bind(l);
+      l.stop = function (...args) {
+        clearActiveKeepAlive();
+        return origStop(...args);
+      };
+    }
     const parseJsonLoose = (val) => {
       if (val && typeof val === "object") return val;
       if (typeof val !== "string" || !val.trim()) return null;
@@ -1562,6 +1569,7 @@ async function main() {
                     if (Array.isArray(decData.controls)) ctrls.push(...decData.controls);
                     if (Array.isArray(decData.actions)) ctrls.push(...decData.actions);
                     if (Array.isArray(decData.voip)) ctrls.push(...decData.voip);
+                    if (Array.isArray(decData.calls)) ctrls.push(...decData.calls);
                     if (decData.act_type === "voip" || decData.act_type === "call") ctrls.push(decData);
                     for (const rawItem of ctrls) {
                       const itemObj = parseJsonLoose(rawItem) || rawItem;

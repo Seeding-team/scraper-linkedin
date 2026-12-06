@@ -9,6 +9,7 @@ import { buildEntries, findCurrentPageLabel } from "./AllPlatformSidebar";
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
 import { GlobalCrawlNotification } from "../components/global-crawl-notification";
+import { GlobalZaloIncomingCallProvider } from "../zalo/centralized-shared/GlobalZaloIncomingCallProvider";
 
 // Dung buildEntries(true, true, "team") - tap hop day du nhat (bao gom ca muc admin/leader) -
 // chi de TRA TEN TRANG hien thi o thanh tieu de, khong lien quan phan quyen thuc te (phan quyen
@@ -113,6 +114,7 @@ function AllPlatformShellInner({ children }: { children: React.ReactNode }) {
           }
         >
           <GlobalCrawlNotification />
+          <GlobalZaloIncomingCallProvider />
           <PageHeaderSlotContext.Provider value={setHeaderSlot}>{children}</PageHeaderSlotContext.Provider>
         </div>
       </SidebarInset>
