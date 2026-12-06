@@ -328,8 +328,48 @@ export interface CrawledPostAuditItem {
   contact_phone?: string | null;
   auto_seeding_created?: boolean;
   zalo_triggered?: boolean;
+  suggested_comment?: string | null;
   crawled_at?: string | null;
   ai_checked_at?: string | null;
+}
+
+export interface NicheBotProfile {
+  profile_key: string;
+  enabled: boolean;
+  bot_name: string;
+  shop_name: string;
+  shop_products: string;
+  purchase_channels: string;
+  brand_focus: string[];
+  custom_reply_cta: string;
+  negative_keywords: string[];
+  updated_at?: string | null;
+}
+
+export interface NicheBotStatusResponse {
+  success: boolean;
+  is_niche_mode: boolean;
+  profile_key?: string | null;
+  enabled: boolean;
+  ai_configured: boolean;
+  hybrid_fallback_enabled: boolean;
+  category_labels?: Record<string, string>;
+  profile?: NicheBotProfile | null;
+}
+
+export interface NicheBotTestResponse {
+  success: boolean;
+  result?: {
+    score?: number;
+    is_competitor?: boolean;
+    is_buyer?: boolean;
+    reason?: string;
+    need_category?: string | null;
+    contact_phone?: string | null;
+    suggested_comment?: string | null;
+  } | null;
+  category_label?: string | null;
+  suggested_comment?: string | null;
 }
 
 export interface CrawledPostsSummary {

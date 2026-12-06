@@ -1,17 +1,13 @@
 name: Deploy Dev
 
-# Auto-deploy khi push/merge len dev (chay tren self-hosted runner tren host
-# DEV). Nhan nut "Run workflow" neu muon deploy mot nhanh/commit cu the.
-# KHONG dung actions/checkout vi day la "pull + rebuild" tren may that,
-# khong phai build tu checkout moi.
+# CHI chay thu cong qua workflow_dispatch (hoac khi Master ra lenh "deploy len dev").
+# Da go bo auto-deploy khi `git push` de tranh deploy nham hoac xung dot khi day code.
+# TUYET DOI KHONG dong bo dev -> main va mac dinh KHONG dong bo DB Prod -> Dev.
 on:
-  push:
-    branches:
-      - dev
   workflow_dispatch:
     inputs:
       ref:
-        description: "Nhanh/commit muon deploy (de trong = dung dev moi nhat)"
+        description: "Nhanh/commit muon deploy len DEV (mac dinh = dev)"
         required: false
         default: "dev"
       sync_from_prod:
@@ -128,6 +124,7 @@ jobs:
               "ALLOWED_LOGIN_EMAILS=ngminhhoang0934@gmail.com" \
               "DISABLE_PUBLIC_REGISTER=1" \
               "DISABLE_THREADS_DEFAULT_KEYWORD_SEED=1" \
+              "NICHE_BOT_PROFILE=shoes_authentic" \
               "DISABLE_SCHEDULER=1" \
               "DISABLE_ALL_PLATFORM_CRAWL_24H=0" \
               "ENABLE_PUBLIC_4G_24H_STANDALONE=1" \
@@ -147,6 +144,7 @@ jobs:
             "ALLOWED_LOGIN_EMAILS=ngminhhoang0934@gmail.com" \
             "DISABLE_PUBLIC_REGISTER=1" \
             "DISABLE_THREADS_DEFAULT_KEYWORD_SEED=1" \
+            "NICHE_BOT_PROFILE=shoes_authentic" \
             "DISABLE_SCHEDULER=1" \
             "DISABLE_ALL_PLATFORM_CRAWL_24H=0" \
             "ENABLE_PUBLIC_4G_24H_STANDALONE=1" \

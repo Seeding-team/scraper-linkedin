@@ -1,22 +1,14 @@
 name: Deploy App (Production)
 
-# Deploy len host APP/production (10.120.60.26) - CHI chay khi bam nut
-# "Run workflow" thu cong trong tab Actions tren GitHub, khong tu dong chay
-# khi push/merge code (khac voi Deploy Dev). Dung de kiem soat khi nao code
-# thuc su len production, sau khi da test o dev truoc.
+# Deploy len host APP/production (10.120.60.26) - CHI chay thu cong khi bam nut
+# "Run workflow" (workflow_dispatch) trong tab Actions tren GitHub hoac khi
+# Master ra lenh ro "deploy len app". Da go bo trigger `on: push` de khi day
+# code len nhanh se KHONG bao gio tu dong deploy hay dong bo cheo giua dev va main.
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - '.github/workflows/diagnose-production.yml'
-      - 'TONGQUAN.md'
-      - 'docs/**'
-      - '*.md'
   workflow_dispatch:
     inputs:
       ref:
-        description: "Nhanh/commit muon deploy (de trong = dung main moi nhat)"
+        description: "Nhanh/commit muon deploy len APP/Production (mac dinh = main)"
         required: false
         default: "main"
 

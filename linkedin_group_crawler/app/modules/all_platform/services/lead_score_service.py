@@ -74,7 +74,9 @@ _HIGH_SCORE = 70
 
 
 def is_lead_scoring_configured() -> bool:
-    return bool(settings.openai_api_key)
+    from app.modules.all_platform.services import niche_bot_service
+
+    return bool(settings.openai_api_key) or niche_bot_service.is_active()
 
 
 def _clean_content(text: str) -> str:
@@ -84,8 +86,14 @@ def _clean_content(text: str) -> str:
 
 async def score_text_for_lead(content: str, *, keywords: Optional[list[str]] = None) -> Optional[dict[str, Any]]:
     """Trả kết quả chấm điểm hoặc None nếu chưa cấu hình/lỗi."""
+    from app.modules.all_platform.services import niche_bot_service
+
     content = _clean_content(content)
-    if not settings.openai_api_key or not content.strip():
+    if not content.strip():
+        return None
+
+    niche_mode = niche_bot_service.is_active()
+    if not settings.openai_api_key and not niche_mode:
         return None
 
     # 1. KIỂM TRA QUY TẮC NHANH (FAST HEURISTIC): Phát hiện ngay đối thủ chào mời dịch vụ
@@ -101,9 +109,22 @@ async def score_text_for_lead(content: str, *, keywords: Optional[list[str]] = N
             "contact_phone": None,
         }
 
+    # Chế độ Niche Bot (Dev): nếu chưa có OPENAI_API_KEY, dùng Hybrid Rule Engine thay vì bỏ qua
+    if niche_mode and not settings.openai_api_key:
+        return niche_bot_service.score_shoe_post_offline(content, keywords=keywords)
+
     # 2. XÂY DỰNG PROMPT CHẤM ĐIỂM
     clean_kws = [str(k).strip() for k in (keywords or []) if str(k).strip()]
-    system_prompt = _SYSTEM_PROMPT
+    system_prompt = (
+        niche_bot_service.build_shoe_scoring_system_prompt()
+        if niche_mode
+        else _SYSTEM_PROMPT
+    )
+    allowed_categories = (
+        niche_bot_service.SHOE_NEED_CATEGORIES
+        if niche_mode
+        else _NEED_CATEGORIES
+    )
     if clean_kws:
         kw_str = ", ".join(clean_kws[:20])
         system_prompt = (
@@ -156,7 +177,7 @@ async def score_text_for_lead(content: str, *, keywords: Optional[list[str]] = N
 
             reason = str(parsed.get("reason") or "")[:200]
             need_category = parsed.get("need_category")
-            need_category = need_category if need_category in _NEED_CATEGORIES else None
+            need_category = need_category if need_category in allowed_categories else None
 
             contact_phone = None
             if not is_competitor and is_buyer and score >= 70:
@@ -180,6 +201,11 @@ async def score_text_for_lead(content: str, *, keywords: Optional[list[str]] = N
             if attempt < 2:
                 await asyncio.sleep(2 * (attempt + 1))
                 continue
+    if niche_mode:
+        logger.warning(
+            f"lead_score: OpenAI lỗi ({last_exc}) — tự động chuyển Hybrid Shoe Rule Engine để không rớt bài."
+        )
+        return niche_bot_service.score_shoe_post_offline(content, keywords=keywords)
     logger.warning(f"lead_score: chấm điểm thất bại sau 3 lần thử (bỏ qua, không ảnh hưởng lưu bài): {last_exc}")
     return None
 

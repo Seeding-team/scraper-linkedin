@@ -17,10 +17,20 @@ _SYSTEM_PROMPT = (
 
 
 async def generate_comment(post_content: str) -> str:
+    from app.modules.all_platform.services import niche_bot_service
+
+    is_niche = niche_bot_service.is_active()
     api_key = settings.openai_api_key
     if not api_key:
+        if is_niche:
+            return niche_bot_service.build_shoe_comment(None, post_content)
         raise RuntimeError("OPENAI_API_KEY is not configured")
 
+    system_prompt = (
+        niche_bot_service.build_shoe_ai_comment_system_prompt()
+        if is_niche
+        else _SYSTEM_PROMPT
+    )
     url = f"{settings.openai_base_url}/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -29,18 +39,24 @@ async def generate_comment(post_content: str) -> str:
     body = {
         "model": settings.ai_model,
         "messages": [
-            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": post_content},
         ],
         "temperature": 0.7,
-        "max_tokens": 200,
+        "max_tokens": 220,
     }
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(url, json=body, headers=headers)
-        resp.raise_for_status()
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, json=body, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
 
-    content = data["choices"][0]["message"]["content"].strip()
-    logger.info(f"AI comment generated ({len(content)} chars)")
-    return content
+        content = data["choices"][0]["message"]["content"].strip()
+        logger.info(f"AI comment generated ({len(content)} chars)")
+        return content
+    except Exception as exc:
+        if is_niche:
+            logger.warning(f"ai_comment_service fallback sang Shoe Bot template: {exc}")
+            return niche_bot_service.build_shoe_comment(None, post_content)
+        raise

@@ -5,6 +5,9 @@ import type {
   FbEaaTokenTestResponse,
   InstagramTargetItem,
   LinkedInNoAccTargetItem,
+  NicheBotProfile,
+  NicheBotStatusResponse,
+  NicheBotTestResponse,
   ProxyTestResponse,
   PublicCrawlActionResponse,
   PublicCrawlConfig,
@@ -233,5 +236,31 @@ export const publicCrawlerService = {
     request<FbEaaTokenTestResponse>("/eaa-tokens/test-raw", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  getNicheBotStatus: () => request<NicheBotStatusResponse>("/niche-bot/status"),
+
+  updateNicheBotProfile: (patch: Partial<NicheBotProfile>) =>
+    request<NicheBotStatusResponse>("/niche-bot/profile", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+
+  testNicheBotPost: (content: string) =>
+    request<NicheBotTestResponse>("/niche-bot/test-post", {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+
+  rescoreNicheUnscored: (limit = 100) =>
+    request<{
+      success: boolean;
+      enabled: boolean;
+      processed: number;
+      high: number;
+      deleted: number;
+    }>(`/niche-bot/rescore-unscored?limit=${encodeURIComponent(String(limit))}`, {
+      method: "POST",
+      body: "{}",
     }),
 };

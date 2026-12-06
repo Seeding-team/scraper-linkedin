@@ -388,12 +388,20 @@ async def evolve_and_select_keywords(
         os.getenv("DISABLE_THREADS_DEFAULT_KEYWORD_SEED", "").strip().lower() in {"1", "true", "yes"}
     )
     if not active_rows and not disable_default_seed:
-        logger.info("[threads_keyword] Thư viện từ khóa trống, nạp bộ từ khóa khởi điểm...")
-        add_keywords("Website", ["làm web", "thiết kế web", "thiết kế website", "landing page", "wordpress", "shopify", "ui ux"])
-        add_keywords("Mobile App", ["mobile app", "app bán hàng", "làm app", "flutter", "react native"])
-        add_keywords("Phần mềm & CRM", ["phần mềm", "crm", "erp", "phần mềm quản lý", "pos", "outsource", "lập trình"])
-        add_keywords("Marketing & Ads", ["chạy ads", "digital marketing", "bán hàng", "freelancer", "kinh doanh"])
-        add_keywords("AI & Automation", ["tự động hóa", "n8n", "chatbot", "ai agent", "saas", "automation"])
+        from app.modules.all_platform.services import niche_bot_service
+
+        if niche_bot_service.is_active():
+            logger.info("[threads_keyword] Thư viện trống (Niche Shoe Bot), nạp bộ từ khóa giày khởi điểm...")
+            add_keywords("Giày Chính Hãng", ["mua giày chính hãng ở đâu", "shop bán giày auth uy tín", "giày sneaker chính hãng"])
+            add_keywords("Giày Tập Gym & Indoor", ["giày tập gym nên mua", "tư vấn giày tập tạ squat", "giày indoor cầu lông pickleball"])
+            add_keywords("Giày Trail & Trekking", ["giày đi trail trekking", "gợi ý giày leo núi", "giày chạy bộ outdoor"])
+        else:
+            logger.info("[threads_keyword] Thư viện từ khóa trống, nạp bộ từ khóa khởi điểm...")
+            add_keywords("Website", ["làm web", "thiết kế web", "thiết kế website", "landing page", "wordpress", "shopify", "ui ux"])
+            add_keywords("Mobile App", ["mobile app", "app bán hàng", "làm app", "flutter", "react native"])
+            add_keywords("Phần mềm & CRM", ["phần mềm", "crm", "erp", "phần mềm quản lý", "pos", "outsource", "lập trình"])
+            add_keywords("Marketing & Ads", ["chạy ads", "digital marketing", "bán hàng", "freelancer", "kinh doanh"])
+            add_keywords("AI & Automation", ["tự động hóa", "n8n", "chatbot", "ai agent", "saas", "automation"])
         rows = list_all_keywords()
         active_rows = [r for r in rows if r.get("is_active")]
 

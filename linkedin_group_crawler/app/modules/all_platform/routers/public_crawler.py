@@ -621,3 +621,104 @@ async def test_raw_fb_eaa_token(
         test_group_id_or_url=body.test_group_id_or_url,
     )
     return {"success": bool(res.get("ok")), **res}
+
+
+# ── Isolated Niche Bot (Dev-Only) ────────────────────────────────────────────
+
+
+class UpdateNicheBotProfileBody(BaseModel):
+    enabled: Optional[bool] = None
+    bot_name: Optional[str] = None
+    shop_name: Optional[str] = None
+    shop_products: Optional[str] = None
+    purchase_channels: Optional[str] = None
+    custom_reply_cta: Optional[str] = None
+    brand_focus: Optional[Union[List[str], str]] = None
+    negative_keywords: Optional[Union[List[str], str]] = None
+
+
+class TestNicheBotPostBody(BaseModel):
+    content: str
+
+
+@router.get("/niche-bot/status")
+async def get_niche_bot_status(
+    _user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Lấy trạng thái & cấu hình BOT ngách sản phẩm cô lập (chỉ bật trên Dev)."""
+    from app.modules.all_platform.services.niche_bot_service import get_status_payload
+
+    data = await asyncio.to_thread(get_status_payload)
+    return {"success": True, **data}
+
+
+@router.put("/niche-bot/profile")
+async def update_niche_bot_profile(
+    body: UpdateNicheBotProfileBody,
+    _user: dict[str, Any] = Depends(require_admin_or_leader),
+) -> dict[str, Any]:
+    """Cập nhật thông tin Shop / Kênh mua giày / CTA của BOT cô lập trên Dev."""
+    from app.modules.all_platform.services.niche_bot_service import (
+        get_status_payload,
+        is_active,
+        update_profile_sync,
+    )
+
+    if not is_active():
+        raise HTTPException(
+            status_code=400,
+            detail="Niche Bot chỉ hoạt động ở môi trường được bật NICHE_BOT_PROFILE.",
+        )
+    await asyncio.to_thread(update_profile_sync, body.model_dump(exclude_none=True))
+    status = await asyncio.to_thread(get_status_payload)
+    return {"success": True, **status}
+
+
+@router.post("/niche-bot/test-post")
+async def test_niche_bot_scoring(
+    body: TestNicheBotPostBody,
+    _user: dict[str, Any] = Depends(require_admin_or_leader),
+) -> dict[str, Any]:
+    """Test thử chấm điểm + sinh câu comment giới thiệu shop/chỗ mua giày với nội dung mẫu."""
+    from app.modules.all_platform.services.lead_score_service import score_text_for_lead
+    from app.modules.all_platform.services.niche_bot_service import (
+        SHOE_CATEGORY_LABELS,
+        build_shoe_comment,
+        is_active,
+    )
+
+    if not is_active():
+        raise HTTPException(status_code=400, detail="Niche Bot chưa được bật ở môi trường này.")
+
+    result = await score_text_for_lead(body.content)
+    suggested_comment = None
+    if result and not result.get("is_competitor") and (result.get("score") or 0) >= 40:
+        suggested_comment = result.get("suggested_comment") or build_shoe_comment(
+            result.get("need_category"),
+            body.content,
+        )
+    cat = (result or {}).get("need_category")
+    return {
+        "success": True,
+        "result": result,
+        "category_label": SHOE_CATEGORY_LABELS.get(str(cat or ""), cat),
+        "suggested_comment": suggested_comment,
+    }
+
+
+@router.post("/niche-bot/rescore-unscored")
+async def rescore_niche_unscored_posts(
+    limit: int = Query(100, ge=1, le=300),
+    _user: dict[str, Any] = Depends(require_admin_or_leader),
+) -> dict[str, Any]:
+    """Chấm điểm & lọc lại các bài chưa có lead_score trên DB Dev (vd bài từng bị unconfigured)."""
+    from app.modules.all_platform.services.niche_bot_service import (
+        is_active,
+        rescore_unscored_posts,
+    )
+
+    if not is_active():
+        raise HTTPException(status_code=400, detail="Niche Bot chưa được bật ở môi trường này.")
+
+    summary = await rescore_unscored_posts(limit=limit)
+    return {"success": True, **summary}

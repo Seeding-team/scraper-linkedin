@@ -53,7 +53,11 @@ _TEMPLATES: dict[str, str] = {
 }
 
 
-def _build_comment(need_category: Optional[str]) -> str:
+def _build_comment(need_category: Optional[str], post_content: str = "") -> str:
+    from app.modules.all_platform.services import niche_bot_service
+
+    if niche_bot_service.is_active():
+        return niche_bot_service.build_shoe_comment(need_category, post_content)
     return _TEMPLATES.get(need_category or "other", _TEMPLATES["other"])
 
 
@@ -84,7 +88,7 @@ async def maybe_create_auto_seeding_comment(
     id_column = "id_post_li" if platform == "linkedin" else "id_post_fb"
     try:
         supabase = get_supabase_client()
-        comment_content = _build_comment(need_category)
+        comment_content = _build_comment(need_category, content)
         row = await _insert(
             supabase,
             {

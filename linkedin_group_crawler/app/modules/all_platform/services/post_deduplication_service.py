@@ -65,6 +65,11 @@ def is_obvious_competitor_seller(content: Optional[str]) -> Tuple[bool, str]:
     """Phát hiện nhanh bài viết của ĐỐI THỦ / BÊN BÁN DỊCH VỤ đăng chào mời khách.
     Trả về (is_competitor: bool, reason: str).
     """
+    from app.modules.all_platform.services import niche_bot_service
+
+    if niche_bot_service.is_active():
+        return niche_bot_service.is_shoe_competitor_or_noise(content)
+
     if not content:
         return False, ""
     norm = normalize_content_for_dedupe(content)

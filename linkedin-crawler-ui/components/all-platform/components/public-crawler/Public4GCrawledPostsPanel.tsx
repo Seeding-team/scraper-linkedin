@@ -5,6 +5,7 @@ import {
   Bot,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   Eye,
   Filter,
@@ -12,7 +13,9 @@ import {
   Phone,
   Radio,
   RefreshCw,
+  Save,
   Search,
+  Settings2,
   Share2,
   ShieldAlert,
   Sparkles,
@@ -25,6 +28,8 @@ import { publicCrawlerService } from "@/services/public-crawler.service";
 import type {
   CrawledPostAuditItem,
   CrawledPostsOverviewResponse,
+  NicheBotStatusResponse,
+  NicheBotTestResponse,
 } from "@/types/public-crawler";
 
 type TimeRangeOption = "all" | "today" | "7d";
@@ -36,6 +41,11 @@ const NEED_CATEGORY_LABELS: Record<string, string> = {
   app: "Mobile App",
   landing_page: "Landing Page",
   software: "Phần mềm / Tool",
+  authentic_shoes: "Giày chính hãng (Auth)",
+  gym_indoor: "Giày tập Gym & Indoor",
+  trail_trekking: "Giày Trail & Trekking",
+  running_outdoor: "Giày chạy & Outdoor",
+  shoe_shop_inquiry: "Hỏi chỗ mua / Shop uy tín",
   other: "Khác",
 };
 
@@ -223,6 +233,24 @@ export function Public4GCrawledPostsPanel() {
 
   // Detail modal
   const [selectedPost, setSelectedPost] = useState<CrawledPostAuditItem | null>(null);
+  const [copiedSuggest, setCopiedSuggest] = useState(false);
+
+  // Isolated Niche Bot (Dev-Only)
+  const [nicheStatus, setNicheStatus] = useState<NicheBotStatusResponse | null>(null);
+  const [showNicheConfig, setShowNicheConfig] = useState(false);
+  const [nicheShopName, setNicheShopName] = useState("");
+  const [nicheChannels, setNicheChannels] = useState("");
+  const [nicheProducts, setNicheProducts] = useState("");
+  const [nicheCta, setNicheCta] = useState("");
+  const [nicheNegatives, setNicheNegatives] = useState("");
+  const [nicheSaving, setNicheSaving] = useState(false);
+  const [nicheRescoring, setNicheRescoring] = useState(false);
+  const [nicheFeedback, setNicheFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [nicheTestText, setNicheTestText] = useState(
+    "Mọi người gợi ý giúp mình đôi giày chính hãng vừa tập gym vừa đi trekking nhẹ ở đâu mua uy tín với ạ?"
+  );
+  const [nicheTestRes, setNicheTestRes] = useState<NicheBotTestResponse | null>(null);
+  const [nicheTesting, setNicheTesting] = useState(false);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -306,6 +334,93 @@ export function Public4GCrawledPostsPanel() {
     }, 10000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, fetchOverview]);
+
+  useEffect(() => {
+    let cancelled = false;
+    publicCrawlerService
+      .getNicheBotStatus()
+      .then((res) => {
+        if (cancelled) return;
+        setNicheStatus(res);
+        if (res.profile) {
+          setNicheShopName(res.profile.shop_name || "");
+          setNicheChannels(res.profile.purchase_channels || "");
+          setNicheProducts(res.profile.shop_products || "");
+          setNicheCta(res.profile.custom_reply_cta || "");
+          setNicheNegatives((res.profile.negative_keywords || []).join(", "));
+        }
+      })
+      .catch(() => {
+        // Non-niche / Prod mode silently ignores
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSaveNicheProfile = async () => {
+    setNicheSaving(true);
+    setNicheFeedback(null);
+    try {
+      const updated = await publicCrawlerService.updateNicheBotProfile({
+        shop_name: nicheShopName.trim(),
+        purchase_channels: nicheChannels.trim(),
+        shop_products: nicheProducts.trim(),
+        custom_reply_cta: nicheCta.trim(),
+        negative_keywords: nicheNegatives
+          .split(/[\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      setNicheStatus(updated);
+      setNicheFeedback({ type: "ok", text: "Đã lưu cấu hình Shop & Kênh mua giày vào DB Dev (an toàn khi push code)." });
+      void fetchOverview();
+    } catch (err) {
+      setNicheFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không lưu được cấu hình BOT.",
+      });
+    } finally {
+      setNicheSaving(false);
+    }
+  };
+
+  const handleRescoreUnscored = async () => {
+    setNicheRescoring(true);
+    setNicheFeedback(null);
+    try {
+      const res = await publicCrawlerService.rescoreNicheUnscored(150);
+      setNicheFeedback({
+        type: "ok",
+        text: `BOT Giày đã xử lý ${res.processed} bài chưa check (${res.high} lead cao, đã lọc xóa ${res.deleted} bài rác/đối thủ).`,
+      });
+      void fetchOverview();
+    } catch (err) {
+      setNicheFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi khi chấm lại bài chưa check.",
+      });
+    } finally {
+      setNicheRescoring(false);
+    }
+  };
+
+  const handleTestNichePost = async () => {
+    if (!nicheTestText.trim()) return;
+    setNicheTesting(true);
+    setNicheTestRes(null);
+    try {
+      const res = await publicCrawlerService.testNicheBotPost(nicheTestText.trim());
+      setNicheTestRes(res);
+    } catch (err) {
+      setNicheFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi test bài mẫu.",
+      });
+    } finally {
+      setNicheTesting(false);
+    }
+  };
 
   const summary = data?.summary ?? {
     total_4g_posts: 0,
@@ -437,6 +552,176 @@ export function Public4GCrawledPostsPanel() {
           </div>
         </div>
       </div>
+
+      {/* Isolated Niche Shoe Bot Banner & Settings (ONLY visible when Backend NICHE_BOT_PROFILE active) */}
+      {nicheStatus?.is_niche_mode && (
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50/90 via-white to-emerald-50/60 p-4 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-black">
+                  BOT ĐỘC LẬP (DEV)
+                </span>
+                <span className="text-sm font-black text-slate-900">
+                  {nicheStatus.profile?.bot_name || "BOT Seeding Giày Chính Hãng & Outdoor"}
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-700">
+                  · {nicheStatus.ai_configured ? "AI + Hybrid Rule Active" : "Hybrid Rule Engine Active (Không tốn token)"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600">
+                Shop: <strong>{nicheStatus.profile?.shop_name}</strong> · Chỗ mua:{" "}
+                <span className="text-sky-700 font-semibold">{nicheStatus.profile?.purchase_channels}</span>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={nicheRescoring}
+                onClick={() => void handleRescoreUnscored()}
+                className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="size-3.5" />
+                {nicheRescoring ? "Đang lọc & chấm..." : "Chấm lại bài chưa check"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNicheConfig((prev) => !prev)}
+                className="px-3 py-1.5 rounded-xl border border-amber-300 bg-white hover:bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Settings2 className="size-3.5" />
+                {showNicheConfig ? "Thu gọn cấu hình Shop" : "Cấu hình Shop & Test BOT"}
+              </button>
+            </div>
+          </div>
+
+          {nicheFeedback && (
+            <div
+              className={cn(
+                "rounded-xl px-3 py-2 text-xs font-semibold border",
+                nicheFeedback.type === "ok"
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                  : "bg-rose-50 text-rose-800 border-rose-200",
+              )}
+            >
+              {nicheFeedback.text}
+            </div>
+          )}
+
+          {showNicheConfig && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-amber-200/70">
+              <div className="space-y-2.5 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Tên Shop Giày của bạn</label>
+                  <input
+                    type="text"
+                    value={nicheShopName}
+                    onChange={(e) => setNicheShopName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Chỗ mua / Link Shopee / Website / Zalo / Địa chỉ shop
+                  </label>
+                  <input
+                    type="text"
+                    value={nicheChannels}
+                    onChange={(e) => setNicheChannels(e.target.value)}
+                    placeholder="VD: shopee.vn/ten-shop · Zalo 09xx... · 123 Nguyễn Trãi, Hà Nội"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Dòng giày chủ lực (để AI hiểu sản phẩm bạn bán)</label>
+                  <textarea
+                    rows={2}
+                    value={nicheProducts}
+                    onChange={(e) => setNicheProducts(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Câu CTA gợi ý chỗ mua (dùng {"{purchase_channels}"} để chèn link/địa chỉ tự động)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={nicheCta}
+                    onChange={(e) => setNicheCta(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Từ khóa loại trừ (đối thủ / hàng rep / pass giày)</label>
+                  <input
+                    type="text"
+                    value={nicheNegatives}
+                    onChange={(e) => setNicheNegatives(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={nicheSaving}
+                  onClick={() => void handleSaveNicheProfile()}
+                  className="px-4 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="size-3.5" />
+                  {nicheSaving ? "Đang lưu..." : "Lưu cấu hình BOT Giày"}
+                </button>
+              </div>
+
+              <div className="space-y-2.5 text-xs bg-white/90 rounded-xl border border-amber-100 p-3.5">
+                <div className="font-bold text-slate-800">Test thử chấm điểm &amp; sinh comment giới thiệu giày</div>
+                <textarea
+                  rows={3}
+                  value={nicheTestText}
+                  onChange={(e) => setNicheTestText(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={nicheTesting}
+                  onClick={() => void handleTestNichePost()}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {nicheTesting ? "Đang phân tích..." : "Chạy test BOT"}
+                </button>
+                {nicheTestRes?.result && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 font-bold">
+                      <span>Điểm: {nicheTestRes.result.score ?? 0}đ</span>
+                      {nicheTestRes.category_label && (
+                        <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px]">
+                          {nicheTestRes.category_label}
+                        </span>
+                      )}
+                      <span
+                        className={cn(
+                          "px-2 py-0.5 rounded text-[11px]",
+                          nicheTestRes.result.is_buyer
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-rose-100 text-rose-800",
+                        )}
+                      >
+                        {nicheTestRes.result.is_buyer ? "Khách mua tiềm năng" : "Bị lọc bỏ"}
+                      </span>
+                    </div>
+                    <div className="text-slate-600">{nicheTestRes.result.reason}</div>
+                    {nicheTestRes.suggested_comment && (
+                      <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-2 text-slate-800">
+                        <div className="font-bold text-emerald-800 mb-0.5">Comment gợi ý:</div>
+                        {nicheTestRes.suggested_comment}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -763,16 +1048,33 @@ export function Public4GCrawledPostsPanel() {
                       <td className="py-2.5 px-3 max-w-[300px]">
                         <div className="text-[11px] font-semibold text-slate-800">
                           {item.ai_status === "deleted_competitor"
-                            ? "Đối thủ / Agency chào dịch vụ"
+                            ? "Đối thủ / Người bán chào hàng"
                             : item.ai_status === "deleted_low_score"
                               ? "Không đúng nhu cầu / Điểm thấp"
                               : item.is_buyer
-                                ? "Khách hàng thật đang tìm đơn vị"
+                                ? "Khách thật có nhu cầu mua"
                                 : "Đạt ngưỡng giữ lại Feed"}
                         </div>
                         <p className="text-[11px] text-slate-600 mt-0.5 leading-snug line-clamp-2">
                           {item.lead_score_reason || "—"}
                         </p>
+                        {item.suggested_comment && (
+                          <div className="mt-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 p-1.5 text-[11px] text-emerald-950">
+                            <div className="flex items-center justify-between gap-2 font-bold text-emerald-800">
+                              <span>Gợi ý comment seeding:</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(item.suggested_comment || "").catch(() => {});
+                                }}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-emerald-200 hover:bg-emerald-100 text-[10px] cursor-pointer"
+                              >
+                                <Copy className="size-2.5" /> Copy
+                              </button>
+                            </div>
+                            <p className="line-clamp-2 mt-0.5 text-slate-700">{item.suggested_comment}</p>
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-2.5 px-3 whitespace-nowrap">
@@ -900,6 +1202,31 @@ export function Public4GCrawledPostsPanel() {
                   {selectedPost.lead_score_reason || "Chưa có lý do AI (đang chờ hoặc chưa chấm)."}
                 </p>
               </div>
+
+              {selectedPost.suggested_comment && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-900">
+                      Gợi ý comment giới thiệu giày &amp; chỗ mua
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(selectedPost.suggested_comment || "").catch(() => {});
+                        setCopiedSuggest(true);
+                        window.setTimeout(() => setCopiedSuggest(false), 1800);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="size-3" />
+                      {copiedSuggest ? "Đã copy!" : "Copy comment"}
+                    </button>
+                  </div>
+                  <p className="text-slate-800 leading-relaxed whitespace-pre-line">
+                    {selectedPost.suggested_comment}
+                  </p>
+                </div>
+              )}
 
               <div className="space-y-1">
                 <div className="text-[11px] font-bold text-slate-700">

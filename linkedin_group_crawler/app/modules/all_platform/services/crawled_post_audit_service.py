@@ -473,8 +473,28 @@ def list_crawled_posts_overview_sync(
         reverse=True,
     )
 
+    public_4g_page = public_4g_filtered[:safe_limit]
+    ai_checked_page = ai_checked_filtered[:safe_limit]
+
+    try:
+        from app.modules.all_platform.services import niche_bot_service
+
+        if niche_bot_service.is_active():
+            prof = niche_bot_service.get_profile_sync()
+            for bucket in (public_4g_page, ai_checked_page):
+                for item in bucket:
+                    status = str(item.get("ai_status") or "")
+                    if status == "kept" or item.get("is_buyer"):
+                        item["suggested_comment"] = niche_bot_service.build_shoe_comment(
+                            item.get("lead_need_category"),
+                            str(item.get("content") or ""),
+                            profile=prof,
+                        )
+    except Exception as exc:
+        logger.debug("[AUDIT] Niche suggested_comment attach skipped: %s", exc)
+
     return {
         "summary": summary,
-        "public_4g_posts": public_4g_filtered[:safe_limit],
-        "ai_checked_posts": ai_checked_filtered[:safe_limit],
+        "public_4g_posts": public_4g_page,
+        "ai_checked_posts": ai_checked_page,
     }
