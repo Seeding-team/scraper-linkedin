@@ -1392,12 +1392,12 @@ function safeJsonParse(value) {
   }
 }
 
-async function login(auth) {
-  const cookie = normalizeCookieJar(auth.cookies);
-  if (!cookie || !auth.imei || !auth.userAgent) {
+async function login(auth, userId = "default") {
+  const cookieCheck = normalizeCookieJar(auth.cookies);
+  if (!cookieCheck || !auth.imei || !auth.userAgent) {
     throw new Error("Missing ZCA auth fields: cookies, imei, userAgent");
   }
-  const zaloOptions = {
+  const baseOptions = {
     selfListen: true,
     checkUpdate: false,
     logging: false,
@@ -1406,15 +1406,97 @@ async function login(auth) {
   if (proxyUrl) {
     const { createZcaClientOptions } = require("./zca_qr_login");
     const proxyClientOpts = createZcaClientOptions(auth.userAgent, proxyUrl);
-    if (proxyClientOpts.agent) zaloOptions.agent = proxyClientOpts.agent;
-    if (proxyClientOpts.polyfill) zaloOptions.polyfill = proxyClientOpts.polyfill;
+    if (proxyClientOpts.agent) baseOptions.agent = proxyClientOpts.agent;
+    if (proxyClientOpts.polyfill) baseOptions.polyfill = proxyClientOpts.polyfill;
   }
-  const zalo = new Zalo(zaloOptions);
-  return await zalo.login({
-    cookie,
-    imei: auth.imei,
-    userAgent: auth.userAgent,
-  });
+  // Zalo PC Windows (apiType=24, apiVersion=697 — trích xuất từ Zalo-26.11.12 main.js iqBP & render.calf)
+  // là nền tảng được máy chủ Zalo đẩy gói VoIP incoming `act="request"`.
+  // Zalo Web (apiType=30) chỉ nhận post-call `act="cancel"`.
+  // Thử PC (24/697) trước, tự động fallback an toàn về Web (30/671) nếu cookie không tương thích.
+  const preferredApiType = Number(process.env.ZALO_LISTENER_API_TYPE || 24);
+  const preferredApiVersion = Number(process.env.ZALO_LISTENER_API_VERSION || 697);
+  const attempts =
+    preferredApiType === 30
+      ? [{ apiType: 30, apiVersion: preferredApiVersion || 671 }]
+      : [
+          { apiType: preferredApiType, apiVersion: preferredApiVersion || 697 },
+          { apiType: 30, apiVersion: 671 },
+        ];
+  let lastError = null;
+  for (let i = 0; i < attempts.length; i++) {
+    const cfg = attempts[i];
+    const cookie = normalizeCookieJar(auth.cookies);
+    try {
+      const zalo = new Zalo({
+        ...baseOptions,
+        apiType: cfg.apiType,
+        apiVersion: cfg.apiVersion,
+      });
+      const api = await zalo.login({
+        cookie,
+        imei: auth.imei,
+        userAgent: auth.userAgent,
+      });
+      api.__zaloApiType = cfg.apiType;
+      api.__zaloApiVersion = cfg.apiVersion;
+      api.__zaloFallbackUsed = i > 0;
+      emit({
+        event: "voip_diag",
+        user_id: userId,
+        diag_type: "login_api_mode",
+        api_type: cfg.apiType,
+        api_version: cfg.apiVersion,
+        fallback_used: i > 0,
+      });
+      return api;
+    } catch (err) {
+      lastError = err;
+      emit({
+        event: "voip_diag",
+        user_id: userId,
+        diag_type: "login_attempt_failed",
+        api_type: cfg.apiType,
+        api_version: cfg.apiVersion,
+        error: err && err.message ? err.message : String(err),
+        will_fallback: i + 1 < attempts.length,
+      });
+    }
+  }
+  throw lastError;
+}
+
+async function sendHttpActivePing(api, status = 2) {
+  if (!api || typeof api.custom !== "function") return null;
+  try {
+    if (typeof api.__zaloActivePing !== "function") {
+      api.custom("__zaloActivePing", async ({ ctx, utils, props }) => {
+        const profileList =
+          (api.zpwServiceMap && (api.zpwServiceMap.profile || api.zpwServiceMap.social)) || [];
+        const baseDomain = String(
+          profileList[0] || "https://profile-wpa.chat.zalo.me",
+        ).replace(/\/+$/, "");
+        const encryptedParams = utils.encodeAES(
+          JSON.stringify({
+            status: Number(props && props.status != null ? props.status : 1),
+            imei: ctx.imei,
+          }),
+        );
+        if (!encryptedParams) return null;
+        const url = utils.makeURL(`${baseDomain}/api/social/profile/ping`, {
+          params: encryptedParams,
+        });
+        const resp = await utils.request(url, { method: "GET" });
+        try {
+          return await resp.json();
+        } catch (_) {
+          return { http_status: resp.status };
+        }
+      });
+    }
+    return await api.__zaloActivePing({ status });
+  } catch (err) {
+    return { error: err && err.message ? err.message : String(err) };
+  }
 }
 
 async function requestOldMessages(listener) {
@@ -1448,7 +1530,7 @@ async function main() {
 
   let api;
   try {
-    api = await login(auth);
+    api = await login(auth, userId);
     emit({ event: "login_ok", user_id: userId });
   } catch (error) {
     emit({ event: "login_failed", user_id: userId, error: "login_error", error_detail: serializeError(error) });
@@ -1464,36 +1546,115 @@ async function main() {
     return;
   }
 
-  // Hook bảo đảm 100% bắt trọn sự kiện VoIP (cmd 601, 602, 603, 604 act_type 'voip' | 'call' -> request, answer, ringring, endcall...)
-  // Dùng readUInt16LE(1) chuẩn Little-Endian của Zalo WS (trùng khớp listen.cjs getHeader) và chống emit trùng.
-  // Đồng thời gửi KEEP_ACTIVE (cmd=2, subCmd=2), PING_ACTIVE (cmd=4), và pull 603/604 theo chuẩn app.asar Zalo PC.
-  function ensureVoipListenerHook(l) {
+  // Hook bảo đảm 100% bắt trọn sự kiện VoIP theo đúng giao thức Zalo PC (Zalo-26.11.12):
+  // - Giải mã AUTHEN (cmd=1, subCmd=1) lấy ctrl_qCmds và kéo hàng đợi 603/604 bằng reqId (camelCase).
+  // - Gửi PING_ACTIVE (cmd=4, subCmd=0) với { at: 2 (FirstActiveForeground) | 1 (KeepActiveForeground), reqId: "cmd_4" }
+  //   kèm HTTP /api/social/profile/ping (11142) giống hệt main-startup.js + render.calf (63/63 SUCCESS).
+  // - Nếu mở WS ở chế độ PC (apiType=24) mà bị đóng trước khi nhận cipherKey 2 lần -> tự hạ về Web (30) để không gãy chat.
+  function ensureVoipListenerHook(l, apiInstance, uid) {
     if (!l || l.__voipHooked) return;
     l.__voipHooked = true;
+    const path = require("path");
+    let zcaUtils = null;
+    try {
+      zcaUtils = require(path.resolve(__dirname, "../vendor/zca-js/dist/cjs/utils.cjs"));
+    } catch (_) {
+      try {
+        zcaUtils = require(path.resolve(__dirname, "../node_modules/zca-js/dist/cjs/utils.cjs"));
+      } catch (_2) {}
+    }
+    const decodeFunc = zcaUtils && typeof zcaUtils.decodeEventData === "function" ? zcaUtils.decodeEventData : null;
+
     let voipEmitSeq = 0;
     let activeKeepAliveTimer = null;
+    let pingActiveTickCount = 0;
+    let pingActivePongLogged = 0;
+    let lastPingActivePongAt = 0;
+    let lastPingActiveSentAt = 0;
+    let reqIdCounter = 1;
+    let authenReceivedEver = false;
+    let pcPreAuthCloseCount = 0;
+
     const clearActiveKeepAlive = () => {
       if (activeKeepAliveTimer) {
         clearInterval(activeKeepAliveTimer);
         activeKeepAliveTimer = null;
       }
     };
-    const sendWsSafe = (payload, requireId = false) => {
+    const sendRawWsFrame = (cmd, subCmd, dataObj) => {
       try {
-        if (l.ws && l.ws.readyState === 1 && typeof l.sendWs === "function") {
-          l.sendWs(payload, requireId);
-        }
-      } catch (_) {}
+        if (!l.ws || l.ws.readyState !== 1) return false;
+        const encoded = new TextEncoder().encode(JSON.stringify(dataObj || {}));
+        const buf = Buffer.alloc(4 + encoded.length);
+        buf.writeUInt8(1, 0);
+        buf.writeUInt16LE(cmd & 0xffff, 1);
+        buf.writeUInt8(subCmd & 0xff, 3);
+        Buffer.from(encoded).copy(buf, 4);
+        l.ws.send(buf);
+        return true;
+      } catch (_) {
+        return false;
+      }
     };
-    const sendActiveHeartbeat = () => {
-      const now = Date.now();
-      sendWsSafe({ version: 1, cmd: 2, subCmd: 2, data: { eventId: now, status: 1 } }, false);
-      sendWsSafe({ version: 1, cmd: 4, subCmd: 0, data: { at: now } }, false);
+    const sendActiveHeartbeat = (isFirst = false) => {
+      // Enum $R trong Zalo-26.11.12 main-startup.js:
+      // 0=ActiveBackground, 1=KeepActiveForeground, 2=FirstActiveForeground, 3=ToBackground, 4=KeepActiveBackground
+      const activeStatus = isFirst ? 2 : 1;
+      const prevSentAt = lastPingActiveSentAt;
+      const missedPong = !isFirst && prevSentAt > 0 && lastPingActivePongAt < prevSentAt;
+      lastPingActiveSentAt = Date.now();
+      pingActiveTickCount += 1;
+      sendRawWsFrame(4, 0, { at: activeStatus, reqId: "cmd_4" });
+      if (isFirst || missedPong || pingActiveTickCount % 3 === 0) {
+        sendHttpActivePing(apiInstance, activeStatus)
+          .then((httpRes) => {
+            if (isFirst || missedPong || (httpRes && httpRes.error_code && httpRes.error_code !== 0)) {
+              emit({
+                event: "voip_diag",
+                user_id: uid,
+                diag_type: "http_active_ping",
+                status: activeStatus,
+                missed_ws_pong: missedPong,
+                error_code: httpRes && httpRes.error_code !== undefined ? httpRes.error_code : null,
+                error: httpRes && httpRes.error ? httpRes.error : null,
+              });
+            }
+          })
+          .catch(() => {});
+      }
     };
     const origEmit = l.emit.bind(l);
     l.emit = function (evName, ...rest) {
       if (evName === "voip") voipEmitSeq += 1;
-      if (evName === "disconnected" || evName === "closed") clearActiveKeepAlive();
+      if (evName === "disconnected" || evName === "closed") {
+        clearActiveKeepAlive();
+        if (!authenReceivedEver && l.ctx && Number(l.ctx.API_TYPE) !== 30) {
+          pcPreAuthCloseCount += 1;
+          emit({
+            event: "voip_diag",
+            user_id: uid,
+            diag_type: "ws_closed_before_auth_pc_mode",
+            api_type: l.ctx.API_TYPE,
+            code: rest[0],
+            reason: rest[1] ? String(rest[1]) : null,
+            fail_count: pcPreAuthCloseCount,
+          });
+          if (pcPreAuthCloseCount >= 2 && zcaUtils && typeof zcaUtils.makeURL === "function") {
+            l.ctx.API_TYPE = 30;
+            l.ctx.API_VERSION = 671;
+            const targetUrl = Array.isArray(l.urls) && l.urls.length ? l.urls[l.rotateCount] || l.urls[0] : null;
+            if (targetUrl) {
+              l.wsURL = zcaUtils.makeURL(l.ctx, targetUrl, { t: Date.now() });
+            }
+            emit({
+              event: "voip_diag",
+              user_id: uid,
+              diag_type: "ws_downgraded_to_web30",
+              ws_url: l.wsURL ? String(l.wsURL).slice(0, 140) : null,
+            });
+          }
+        }
+      }
       return origEmit(evName, ...rest);
     };
     if (typeof l.stop === "function") {
@@ -1516,6 +1677,23 @@ async function main() {
         }
       }
     };
+    const VOIP_ACTS = new Set([
+      "request",
+      "group_request",
+      "ringring",
+      "ring_ring",
+      "answer",
+      "answer_call",
+      "accept",
+      "accept_call",
+      "group_answer",
+      "answerack",
+      "cancel",
+      "reject",
+      "endcall",
+      "end_call",
+      "busy",
+    ]);
     const origStart = l.start.bind(l);
     l.start = function (opts) {
       const res = origStart(opts);
@@ -1532,73 +1710,210 @@ async function main() {
               debugLog("prev_onmessage_error", { error: String(err) });
             }
           }
-          // Ngay khi nhận cipherKey (cmd=1, subCmd=1), kéo queue 603/604 và bật PING_ACTIVE + KEEP_ACTIVE 25s
-          if (!hadCipherKey && this.cipherKey) {
-            sendActiveHeartbeat();
-            sendWsSafe({ version: 1, cmd: 603, subCmd: 0, data: { first: true, lastId: 1, preIds: [] } }, true);
-            sendWsSafe({ version: 1, cmd: 604, subCmd: 0, data: { first: true, lastId: 1, preIds: [] } }, true);
-            clearActiveKeepAlive();
-            activeKeepAliveTimer = setInterval(sendActiveHeartbeat, 25000);
-          }
-          // Nếu vendor/zca-js đã emit sự kiện voip trong prevOnMessage thì không phát trùng lần 2
-          if (voipEmitSeq > seqBefore) return;
           try {
             const { data } = event;
-            if (data && typeof data === "object" && Buffer.isBuffer(data) && data.length > 4 && this.cipherKey) {
-              const header = data.subarray(0, 4);
-              const cmd = header.readUInt16LE(1);
-              if (cmd === 601 || cmd === 602 || cmd === 603 || cmd === 604) {
-                const text = new TextDecoder("utf-8").decode(data.subarray(4));
-                if (text) {
-                  const json = JSON.parse(text);
-                  const path = require("path");
-                  let decodeFunc = null;
-                  try {
-                    const utilsCjs = require(path.resolve(__dirname, "../node_modules/zca-js/dist/cjs/utils.cjs"));
-                    decodeFunc = utilsCjs.decodeEventData;
-                  } catch (_) {
-                    try {
-                      const utilsVendor = require(path.resolve(__dirname, "../vendor/zca-js/dist/cjs/utils.cjs"));
-                      decodeFunc = utilsVendor.decodeEventData;
-                    } catch (_2) {}
+            const rawBuf = Buffer.isBuffer(data)
+              ? data
+              : data instanceof ArrayBuffer
+                ? Buffer.from(data)
+                : ArrayBuffer.isView(data)
+                  ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+                  : null;
+            if (!rawBuf || rawBuf.length <= 4) return;
+            const cmd = rawBuf.readUInt16LE(1);
+            const subCmd = rawBuf.readUInt8(3);
+            const text = new TextDecoder("utf-8").decode(rawBuf.subarray(4));
+            const json = text ? parseJsonLoose(text) : null;
+
+            // Ngay khi nhận cipherKey (cmd=1, subCmd=1), giải mã ctrl_qCmds, kéo queue 603/604 theo reqId chuẩn PC
+            // và bật PING_ACTIVE (cmd=4, at=2 -> at=1 mỗi 50s) + HTTP /api/social/profile/ping.
+            if (!hadCipherKey && this.cipherKey) {
+              authenReceivedEver = true;
+              pcPreAuthCloseCount = 0;
+              let ctrlQCmds = [];
+              if (cmd === 1 && json && json.data && typeof decodeFunc === "function") {
+                try {
+                  const authDec = await decodeFunc(json, this.cipherKey);
+                  const authData = (authDec && authDec.data) || {};
+                  if (Array.isArray(authData.ctrl_qCmds)) {
+                    ctrlQCmds = authData.ctrl_qCmds;
                   }
-                  if (typeof decodeFunc === "function") {
-                    const dec = await decodeFunc(json, this.cipherKey);
-                    const decData = (dec && dec.data) || {};
-                    const ctrls = [];
-                    if (Array.isArray(decData.controls)) ctrls.push(...decData.controls);
-                    if (Array.isArray(decData.actions)) ctrls.push(...decData.actions);
-                    if (Array.isArray(decData.voip)) ctrls.push(...decData.voip);
-                    if (Array.isArray(decData.calls)) ctrls.push(...decData.calls);
-                    if (decData.act_type === "voip" || decData.act_type === "call") ctrls.push(decData);
-                    for (const rawItem of ctrls) {
-                      const itemObj = parseJsonLoose(rawItem) || rawItem;
-                      if (!itemObj || typeof itemObj !== "object") continue;
-                      const rawContent = itemObj.content !== undefined ? itemObj.content : itemObj;
-                      const ct = parseJsonLoose(rawContent) || rawContent;
-                      if (!ct || typeof ct !== "object") continue;
-                      if (ct.act_type === "voip" || ct.act_type === "call") {
-                        const d = parseJsonLoose(ct.data) || (typeof ct.data === "object" ? ct.data : {});
-                        debugLog("voip_ws_emitted", { cmd, act: ct.act, act_type: ct.act_type });
-                        l.emit("voip", {
-                          act: ct.act,
-                          act_type: ct.act_type,
-                          data: d || {},
-                          raw: ct,
-                        });
-                      }
-                    }
-                  }
+                } catch (authErr) {
+                  emit({
+                    event: "voip_diag",
+                    user_id: uid,
+                    diag_type: "authen_decode_error",
+                    error: String(authErr),
+                  });
                 }
               }
+              const pulledPairs = new Set();
+              const pullQueue = (qCmd, qSubCmd) => {
+                const key = `${qCmd}_${qSubCmd}`;
+                if (pulledPairs.has(key)) return;
+                pulledPairs.add(key);
+                sendRawWsFrame(qCmd, qSubCmd, {
+                  first: true,
+                  reqId: `req_${reqIdCounter++}`,
+                  lastId: 1,
+                  preIds: [],
+                });
+              };
+              for (const q of ctrlQCmds) {
+                if (q && typeof q.cmd === "number" && typeof q.subCmd === "number") {
+                  pullQueue(q.cmd, q.subCmd);
+                }
+              }
+              // Đảm bảo luôn kéo 603_0, 603_1 và 604_0 (CTRL_PULL_VOIP) theo queue_ctrl_actionid_map Zalo PC
+              pullQueue(603, 0);
+              pullQueue(603, 1);
+              pullQueue(604, 0);
+
+              emit({
+                event: "voip_diag",
+                user_id: uid,
+                diag_type: "authen_ok",
+                api_type: this.ctx ? this.ctx.API_TYPE : apiInstance.__zaloApiType,
+                api_version: this.ctx ? this.ctx.API_VERSION : apiInstance.__zaloApiVersion,
+                fallback_used: Boolean(apiInstance.__zaloFallbackUsed),
+                ws_url: this.wsURL ? String(this.wsURL).slice(0, 140) : null,
+                ctrl_q_cmds: ctrlQCmds.map((q) => `${q.cmd}_${q.subCmd}`),
+                pulled_queues: Array.from(pulledPairs),
+              });
+
+              sendActiveHeartbeat(true);
+              clearActiveKeepAlive();
+              activeKeepAliveTimer = setInterval(() => sendActiveHeartbeat(false), 50000);
+              return;
             }
-          } catch (_) {}
+
+            // Phản hồi PING_ACTIVE (cmd=4) từ Zalo Server
+            if (cmd === 4) {
+              lastPingActivePongAt = Date.now();
+              const errCode = json && json.error_code !== undefined ? json.error_code : null;
+              if (pingActivePongLogged < 2 || (errCode !== null && errCode !== 0)) {
+                pingActivePongLogged += 1;
+                emit({
+                  event: "voip_diag",
+                  user_id: uid,
+                  diag_type: "ping_active_resp",
+                  sub_cmd: subCmd,
+                  error_code: errCode,
+                });
+              }
+              return;
+            }
+
+            if (!this.cipherKey || !json || typeof decodeFunc !== "function") return;
+
+            // Bắt toàn bộ khung 601/602/603/604 (bất kể subCmd) và cảnh báo nếu cmd lạ trong vùng 600..650 chứa voip/callId
+            const isCtrlCmd = cmd === 601 || cmd === 602 || cmd === 603 || cmd === 604;
+            const isUnknownCtrlRange =
+              !isCtrlCmd &&
+              cmd >= 600 &&
+              cmd <= 650 &&
+              cmd !== 610 &&
+              cmd !== 611 &&
+              cmd !== 612 &&
+              cmd !== 613 &&
+              cmd !== 614 &&
+              cmd !== 620;
+            if (!isCtrlCmd && !isUnknownCtrlRange) return;
+
+            const dec = await decodeFunc(json, this.cipherKey);
+            const decData = (dec && dec.data && typeof dec.data === "object" ? dec.data : dec) || {};
+            const ctrls = [];
+            if (Array.isArray(decData.controls)) ctrls.push(...decData.controls);
+            if (Array.isArray(decData.actions)) ctrls.push(...decData.actions);
+            if (Array.isArray(decData.voip)) ctrls.push(...decData.voip);
+            if (Array.isArray(decData.calls)) ctrls.push(...decData.calls);
+            if (dec && dec !== decData) {
+              if (Array.isArray(dec.controls)) ctrls.push(...dec.controls);
+              if (Array.isArray(dec.actions)) ctrls.push(...dec.actions);
+            }
+            if (
+              decData.act_type === "voip" ||
+              decData.act_type === "call" ||
+              (typeof decData.act === "string" && VOIP_ACTS.has(decData.act.toLowerCase()))
+            ) {
+              ctrls.push(decData);
+            }
+
+            if (cmd === 604) {
+              emit({
+                event: "voip_diag",
+                user_id: uid,
+                diag_type: "ctrl_604_recv",
+                sub_cmd: subCmd,
+                item_count: ctrls.length,
+                keys: Object.keys(decData).slice(0, 15),
+              });
+            }
+
+            let matchedVoip = 0;
+            for (const rawItem of ctrls) {
+              const itemObj = parseJsonLoose(rawItem) || rawItem;
+              if (!itemObj || typeof itemObj !== "object") continue;
+              const rawContent = itemObj.content !== undefined ? itemObj.content : itemObj;
+              const ct = parseJsonLoose(rawContent) || rawContent;
+              if (!ct || typeof ct !== "object") continue;
+              const actType = String(ct.act_type || "").toLowerCase();
+              const actName = String(ct.act || "").toLowerCase();
+              const d = parseJsonLoose(ct.data) || (typeof ct.data === "object" && ct.data ? ct.data : {});
+              const hasCallMarkers = Boolean(
+                d && (d.callId || d.call_id || d.sessId || (d.uidFrom && d.uidN && d.params)),
+              );
+              const isVoip =
+                actType === "voip" ||
+                actType === "call" ||
+                (VOIP_ACTS.has(actName) && hasCallMarkers);
+              if (!isVoip) continue;
+              matchedVoip += 1;
+              const alreadyEmitted = voipEmitSeq > seqBefore;
+              emit({
+                event: "voip_diag",
+                user_id: uid,
+                diag_type: "voip_frame_parsed",
+                cmd,
+                sub_cmd: subCmd,
+                act: ct.act,
+                act_type: ct.act_type || "voip",
+                already_emitted: alreadyEmitted,
+                data_keys: Object.keys(d || {}).slice(0, 20),
+              });
+              if (!alreadyEmitted) {
+                debugLog("voip_ws_emitted", { cmd, subCmd, act: ct.act, act_type: ct.act_type });
+                l.emit("voip", {
+                  act: ct.act,
+                  act_type: ct.act_type || "voip",
+                  data: d || {},
+                  raw: ct,
+                });
+              }
+            }
+
+            if (matchedVoip === 0 && (isUnknownCtrlRange || isCtrlCmd)) {
+              const serialized = JSON.stringify(decData);
+              if (serialized && /"voip"|"callId"|"sessId"|"requestcall"|"ringring"/i.test(serialized)) {
+                emit({
+                  event: "voip_diag",
+                  user_id: uid,
+                  diag_type: "unmatched_voip_hint",
+                  cmd,
+                  sub_cmd: subCmd,
+                  snippet: serialized.slice(0, 500),
+                });
+              }
+            }
+          } catch (hookErr) {
+            debugLog("voip_hook_error", { error: String(hookErr) });
+          }
         };
       }
       return res;
     };
   }
-  ensureVoipListenerHook(listener);
+  ensureVoipListenerHook(listener, api, userId);
 
   emit({ event: "listener_ready", user_id: userId, own_id: ownId });
 

@@ -409,3 +409,140 @@ def test_inbound_video_accept_requests_keyframe_and_sends_11303_video_extend():
             res.close_media()
 
     asyncio.run(run())
+
+
+def test_inbound_zalocall_native_payload_uidn_uidfrom_uidto_dname_and_11302_fallback():
+    """Khớp đúng schema zmessagedeseralizer.cpp (0xe00c10) trong ZaloCall.exe."""
+    async def run():
+        req_data = {
+            "callId": "1273774809",
+            "uidFrom": "327635537",
+            "uidTo": "462884481",
+            "uidN": "6363678867120121443",
+            "Dname": "Nguyễn Minh Hoàng",
+            "avatar": "https://s120-ava-talk.zadn.vn/test.jpg",
+            "sessId": "1273774809_0_401",
+            "rtpIP": "203.12.252.6:4200",
+            "params": json.dumps({"receiverId": 462884481, "id": 1273774809, "status": 0}),
+            "extendData": json.dumps(
+                {
+                    "callType": 0,
+                    "serverAddr": [{"rtp": "203.12.252.6:4200", "rtcp": "203.12.252.6:4200"}],
+                }
+            ),
+        }
+        ringring_calls = []
+
+        async def _fake_signal(auth, sig_code, payload):
+            ringring_calls.append((sig_code, payload["callerId"]))
+            if len(ringring_calls) == 1:
+                raise RuntimeError("11302 rejected 32-bit callerId, testing fallback")
+            return {"ok": True}
+
+        with patch.dict(calls._CALL_SESSIONS, {}, clear=True), \
+             patch.object(calls, "load_zca_auth", new_callable=AsyncMock, return_value={"own_id": "6999999999999999999", "imei": "i"}), \
+             patch.object(calls, "_allocate_rtp_udp_endpoint", new_callable=AsyncMock, return_value=("1.2.3.4:51003", "1.2.3.4:51003")), \
+             patch.object(calls, "_perform_python_init_zrtp", new_callable=AsyncMock, return_value=True), \
+             patch.object(calls, "send_zca_call_signal", side_effect=_fake_signal), \
+             patch.object(calls, "_auto_answer_ack_loop", new_callable=AsyncMock):
+
+            sess = await calls.handle_incoming_voip_signal(
+                account_id="zl_f2c46742",
+                act="request",
+                mapped_status="incoming",
+                call_id="1273774809",
+                partner_id="6363678867120121443",
+                data=req_data,
+            )
+            assert sess is not None
+            assert sess.callee_id == "6363678867120121443"
+            assert sess.conversation_id == "6363678867120121443"
+            assert sess.customer_name == "Nguyễn Minh Hoàng"
+            assert sess.zalo_from_id == 462884481
+            assert sess.zalo_to_id == 327635537
+            assert sess.zalo_sess_id == "1273774809_0_401"
+            assert ringring_calls == [
+                (11302, "327635537"),
+                (11302, "6363678867120121443"),
+            ]
+
+            # Match ngược theo uidFrom 32-bit khi sự kiện cancel không có call_id
+            sess.broadcast_json = AsyncMock()
+            with patch.object(calls, "_record_session_kpi_and_history", new_callable=AsyncMock):
+                matched = await calls.handle_incoming_voip_signal(
+                    account_id="zl_f2c46742",
+                    act="cancel",
+                    mapped_status="cancelled",
+                    call_id=None,
+                    partner_id="327635537",
+                    data={"uidFrom": "327635537"},
+                )
+                assert matched is sess
+                assert sess.status == "cancelled"
+
+    asyncio.run(run())
+
+
+def test_inbound_accept_11303_retries_uidfrom_when_uidn_fails():
+    async def run():
+        sess = calls.ZaloCallSession(
+            session_id="zcall_in_11303_retry",
+            account_id="zl_f2c46742",
+            call_id=1273859335,
+            callee_id="6363678867120121443",
+            call_type=1,
+            direction="inbound",
+            status="ringing",
+            zalo_from_id=462884481,
+            zalo_to_id=327635537,
+            zrtc_token=0x55667788,
+            remote_rtp_addr=("203.12.252.6", 4200),
+            zrtc_selected_server=("203.12.252.6", 4200),
+            local_rtp_address="1.2.3.4:51004",
+            local_rtcp_address="1.2.3.4:51004",
+            signaling_data={
+                "session": "1273859335_0_401",
+                "caller_uid_n": "6363678867120121443",
+                "caller_uid_from": "327635537",
+                "_keepalive_started": True,
+            },
+        )
+        sess.udp_transport = MagicMock()
+        sess.broadcast_json = AsyncMock()
+        attempts = []
+
+        async def _fake_signal(auth, sig_code, payload):
+            attempts.append((sig_code, payload["callerId"]))
+            if len(attempts) == 1:
+                raise RuntimeError("11303 rejected uidN, testing uidFrom fallback")
+            return {"ok": True}
+
+        with patch.dict(calls._CALL_SESSIONS, {sess.session_id: sess}, clear=True), \
+             patch.object(calls, "load_zca_auth", new_callable=AsyncMock, return_value={"own_id": "6999999999999999999"}), \
+             patch.object(calls, "send_zca_call_signal", side_effect=_fake_signal), \
+             patch.object(calls, "_media_watchdog_loop", new_callable=AsyncMock):
+            res = await calls.perform_call_action(sess.session_id, "accept")
+            assert res.status == "connected"
+            assert res.warning is None
+            assert attempts == [
+                (11303, "6363678867120121443"),
+                (11303, "327635537"),
+            ]
+            res.close_media()
+
+    asyncio.run(run())
+
+
+def test_zca_persistent_listener_js_pc_protocol_contract():
+    """Đảm bảo zca_persistent_listener.js giữ đúng hợp đồng Zalo PC (apiType=24, cmd=4 at=2|1, reqId='cmd_4')."""
+    from pathlib import Path
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "zca_persistent_listener.js"
+    src = script_path.read_text(encoding="utf-8")
+    assert "ZALO_LISTENER_API_TYPE || 24" in src
+    assert "ZALO_LISTENER_API_VERSION || 697" in src
+    assert 'sendRawWsFrame(4, 0, { at: activeStatus, reqId: "cmd_4" })' in src
+    assert "/api/social/profile/ping" in src
+    assert "data: { at: now }" not in src
+    assert "ws_downgraded_to_web30" in src
+

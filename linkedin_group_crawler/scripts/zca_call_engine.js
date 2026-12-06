@@ -467,9 +467,16 @@ async function zcallSendRequestCall(
 }
 
 // 11302 (Signal 407): Báo máy đang đổ chuông (RingRing)
+// Theo ZaloCall.exe serializeRingRing (0x72f8b0), callerId có thể là uint32 uidFrom hoặc string uidN.
 async function zcallSendRingRing(api, { callerId, callId }) {
+  const rawCaller = String(callerId ?? "").trim();
+  const numCaller = Number(rawCaller);
+  const formattedCallerId =
+    /^\d+$/.test(rawCaller) && Number.isSafeInteger(numCaller) && numCaller > 0 && numCaller <= 0xffffffff
+      ? numCaller
+      : rawCaller;
   return callZaloVoiceEndpoint(api, "/api/voicecall/ringring", {
-    callerId: String(callerId),
+    callerId: formattedCallerId,
     callId: Number(callId),
     status: 0,
   });

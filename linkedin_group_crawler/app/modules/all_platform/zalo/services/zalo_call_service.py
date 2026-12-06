@@ -2036,28 +2036,41 @@ async def perform_call_action(
 
         if auth and session.callee_id:
             session.signaling_data["_web_accepting"] = True
-            try:
-                ans_res = await send_zca_call_signal(
-                    auth,
-                    11303,
-                    {
-                        "callerId": session.callee_id,
-                        "callId": session.call_id,
-                        "status": 0,
-                        "codec": _DEFAULT_ZRTC_CODECS_JSON,
-                        "extendData": extend_data_str,
-                        "rtpAddress": relay_addr_str,
-                        "rtcpAddress": relay_addr_str,
-                        "session": session.zalo_sess_id or session.call_id,
-                    },
-                )
-                logger.info(
-                    f"[VOIP-INBOUND] Sent 11303 answer(status=0) for session={session.session_id} "
-                    f"call_id={session.call_id} caller={session.callee_id} relay={relay_addr_str} res={ans_res}"
-                )
-            except Exception as exc:
-                session.warning = f"Lỗi gửi tín hiệu nghe máy 11303: {exc}"
-                logger.warning(f"[VOIP-INBOUND] 11303 accept failed for session={session.session_id}: {exc}")
+            ans_candidates = [str(session.callee_id).strip()]
+            uid_from_fallback = str(session.signaling_data.get("caller_uid_from") or session.zalo_to_id or "").strip()
+            if uid_from_fallback and uid_from_fallback != "0" and uid_from_fallback not in ans_candidates:
+                ans_candidates.append(uid_from_fallback)
+            last_ans_exc: Optional[Exception] = None
+            for idx_cand, cand_caller_id in enumerate(ans_candidates):
+                try:
+                    ans_res = await send_zca_call_signal(
+                        auth,
+                        11303,
+                        {
+                            "callerId": cand_caller_id,
+                            "callId": session.call_id,
+                            "status": 0,
+                            "codec": _DEFAULT_ZRTC_CODECS_JSON,
+                            "extendData": extend_data_str,
+                            "rtpAddress": relay_addr_str,
+                            "rtcpAddress": relay_addr_str,
+                            "session": session.zalo_sess_id or session.call_id,
+                        },
+                    )
+                    logger.info(
+                        f"[VOIP-INBOUND] Sent 11303 answer(status=0) for session={session.session_id} "
+                        f"call_id={session.call_id} caller={cand_caller_id} relay={relay_addr_str} res={ans_res}"
+                    )
+                    last_ans_exc = None
+                    break
+                except Exception as exc:
+                    last_ans_exc = exc
+                    logger.warning(
+                        f"[VOIP-INBOUND] 11303 accept attempt {idx_cand + 1} (caller={cand_caller_id}) "
+                        f"failed for session={session.session_id}: {exc}"
+                    )
+            if last_ans_exc is not None:
+                session.warning = f"Lỗi gửi tín hiệu nghe máy 11303: {last_ans_exc}"
 
         if session.connected_at is None:
             session.connected_at = time.time()
@@ -2260,7 +2273,10 @@ async def _resolve_inbound_caller_profile(
     params_obj: Dict[str, Any],
 ) -> Tuple[str, Optional[str]]:
     name = str(
-        data.get("callerName")
+        data.get("Dname")
+        or params_obj.get("Dname")
+        or data.get("dName")
+        or data.get("callerName")
         or data.get("caller_name")
         or data.get("fromName")
         or data.get("senderName")
@@ -2353,15 +2369,29 @@ async def _create_inbound_call_session(
     if not resolved_call_id:
         resolved_call_id = random.randint(10000000, 0x7FFFFFFF)
 
-    caller_id = str(
-        data.get("callerId")
+    # Theo ZaloCall.exe zmessagedeseralizer.cpp (0xe00c10):
+    # - uidN: UID 19 chữ số (external/noised ID dùng cho hội thoại, zalo_groups, 11303 answer)
+    # - uidFrom: ID nội bộ 32-bit của người gọi (dùng cho InitZRTP toId & 11302 ringring)
+    # - uidTo / params.receiverId: ID nội bộ 32-bit của người nhận (dùng cho InitZRTP fromId)
+    caller_uid_n = str(
+        data.get("uidN")
+        or params_obj.get("uidN")
+        or data.get("callerId")
+        or params_obj.get("callerId")
+        or partner_id
         or data.get("uidFrom")
         or data.get("fromUid")
-        or params_obj.get("callerId")
         or params_obj.get("uidFrom")
-        or partner_id
         or ""
     ).strip()
+    caller_uid_from_raw = (
+        data.get("uidFrom")
+        or params_obj.get("uidFrom")
+        or params_obj.get("fromId")
+        or data.get("fromId")
+        or ""
+    )
+    caller_id = caller_uid_n or str(caller_uid_from_raw).strip()
 
     for existing in reversed(list(_CALL_SESSIONS.values())):
         if existing.account_id.strip().lower() != acc:
@@ -2372,11 +2402,11 @@ async def _create_inbound_call_session(
     relay_candidates, p2p_target, ext_call_type, _ = _extract_voip_network_candidates(data, params_obj)
     call_type = _detect_inbound_call_type(data, params_obj, ext_call_type)
     sess_id = str(
-        data.get("session")
-        or data.get("sessId")
+        data.get("sessId")
+        or params_obj.get("sessId")
+        or data.get("session")
         or data.get("session_id")
         or params_obj.get("session")
-        or params_obj.get("sessId")
         or params_obj.get("session_id")
         or resolved_call_id
     ).strip()
@@ -2388,18 +2418,31 @@ async def _create_inbound_call_session(
         or data.get("idTo")
         or params_obj.get("calleeId")
         or params_obj.get("uidTo")
+        or params_obj.get("receiverId")
         or (auth.get("own_id") if isinstance(auth, dict) else "")
         or (auth.get("uid") if isinstance(auth, dict) else "")
         or (auth.get("user_id") if isinstance(auth, dict) else "")
         or account_id
     ).strip()
 
-    zalo_from_id = _safe_uint32(params_obj.get("toId") or data.get("toId")) or _safe_uint32(own_uid)
+    zalo_from_id = _safe_uint32(
+        data.get("uidTo")
+        or params_obj.get("uidTo")
+        or params_obj.get("receiverId")
+        or data.get("receiverId")
+        or params_obj.get("toId")
+        or data.get("toId")
+    )
     if not zalo_from_id:
-        import zlib
+        if own_uid.isdigit() and int(own_uid) <= 0xFFFFFFFF:
+            zalo_from_id = int(own_uid)
+        else:
+            import zlib
 
-        zalo_from_id = (zlib.crc32(account_id.encode("utf-8")) & 0x7FFFFFFF) or 1
-    zalo_to_id = _safe_uint32(params_obj.get("fromId") or data.get("fromId")) or _safe_uint32(caller_id)
+            zalo_from_id = (zlib.crc32(account_id.encode("utf-8")) & 0x7FFFFFFF) or 1
+    zalo_to_id = _safe_uint32(caller_uid_from_raw)
+    if not zalo_to_id and caller_id.isdigit() and int(caller_id) <= 0xFFFFFFFF:
+        zalo_to_id = int(caller_id)
 
     customer_name, caller_avatar = await _resolve_inbound_caller_profile(
         account_id, caller_id, data, params_obj
@@ -2425,6 +2468,8 @@ async def _create_inbound_call_session(
         p2p_target=p2p_target,
         signaling_data={
             "session": sess_id,
+            "caller_uid_n": caller_uid_n,
+            "caller_uid_from": str(zalo_to_id) if zalo_to_id else "",
             "incoming_request": data,
             "_keepalive_started": True,
         },
@@ -2456,19 +2501,30 @@ async def _create_inbound_call_session(
         except Exception as hs_exc:
             logger.warning(f"[VOIP-INBOUND] Callee InitZRTP failed for session={session.session_id}: {hs_exc}")
 
-    if auth and caller_id:
-        try:
-            rr_res = await send_zca_call_signal(
-                auth,
-                11302,
-                {"callerId": caller_id, "callId": resolved_call_id},
-            )
-            logger.info(
-                f"[VOIP-INBOUND] Sent 11302 ringring for session={session.session_id} "
-                f"call_id={resolved_call_id} caller={caller_id} call_type={call_type} res={rr_res}"
-            )
-        except Exception as rr_exc:
-            logger.warning(f"[VOIP-INBOUND] 11302 ringring failed for session={session.session_id}: {rr_exc}")
+    if auth and (caller_id or zalo_to_id):
+        # ZaloCall.exe serializeRingRing (0x72f8b0) truyền uint32 uidFrom cho 11302; fallback sang uidN nếu thất bại.
+        rr_candidates: List[str] = []
+        if zalo_to_id:
+            rr_candidates.append(str(zalo_to_id))
+        if caller_id and str(caller_id) not in rr_candidates:
+            rr_candidates.append(str(caller_id))
+        for idx_rr, rr_caller in enumerate(rr_candidates):
+            try:
+                rr_res = await send_zca_call_signal(
+                    auth,
+                    11302,
+                    {"callerId": rr_caller, "callId": resolved_call_id},
+                )
+                logger.info(
+                    f"[VOIP-INBOUND] Sent 11302 ringring for session={session.session_id} "
+                    f"call_id={resolved_call_id} caller={rr_caller} call_type={call_type} res={rr_res}"
+                )
+                break
+            except Exception as rr_exc:
+                logger.warning(
+                    f"[VOIP-INBOUND] 11302 ringring attempt {idx_rr + 1} (caller={rr_caller}) "
+                    f"failed for session={session.session_id}: {rr_exc}"
+                )
 
     asyncio.create_task(_auto_answer_ack_loop(session, auth or {}))
     return session
@@ -2531,15 +2587,39 @@ async def handle_incoming_voip_signal(
             params_obj=signal_params,
         )
 
+    partner_candidates = {
+        str(v).strip()
+        for v in (
+            partner_id,
+            data.get("uidN"),
+            data.get("uidFrom"),
+            data.get("callerId"),
+            data.get("calleeId"),
+            signal_params.get("uidN"),
+            signal_params.get("uidFrom"),
+        )
+        if v not in (None, "") and str(v).strip()
+    }
     for s in reversed(list(_CALL_SESSIONS.values())):
         if s.account_id.strip().lower() != acc:
             continue
         if call_id is not None and str(s.call_id) == str(call_id):
             matched = s
             break
-        if call_id is None and partner_id and s.callee_id == partner_id and s.status in ("dialing", "ringing", "connected"):
-            matched = s
-            break
+        if call_id is None and partner_candidates and s.status in ("dialing", "ringing", "connected"):
+            session_partners = {
+                str(v).strip()
+                for v in (
+                    s.callee_id,
+                    s.zalo_to_id if s.zalo_to_id else "",
+                    s.signaling_data.get("caller_uid_n"),
+                    s.signaling_data.get("caller_uid_from"),
+                )
+                if v not in (None, "") and str(v).strip()
+            }
+            if partner_candidates & session_partners:
+                matched = s
+                break
 
     # Only use the sole active session when the signal carries no identity.
     if not matched and call_id is None and not partner_id:

@@ -1194,6 +1194,14 @@ class ZcaPersistentListenerManager:
             state.connected = True
             await self._handle_voip_event(state, event.get("voip") or {})
             return
+        if event_name == "voip_diag":
+            diag_payload = {
+                k: v for k, v in event.items() if k not in {"event", "user_id"}
+            }
+            logger.info(
+                f"[VOIP-WS-DIAG] user={state.user_id} {json.dumps(diag_payload, ensure_ascii=False)[:1200]}"
+            )
+            return
         if event_name in {"friend_event", "group_event"}:
             state.connected = True
             await self._handle_system_event(state, event_name, event.get("message") or {})
@@ -1235,8 +1243,13 @@ class ZcaPersistentListenerManager:
             or params_obj.get("id")
         )
         if act in ("request", "group_request"):
+            # Theo ZaloCall.exe (zmessagedeseralizer.cpp 0xe00c10):
+            # - uidN là UID 19 chữ số (noised ID dùng cho hội thoại/zalo_groups/11303)
+            # - uidFrom là ID nội bộ 32-bit (dùng cho InitZRTP toId & 11302)
             partner_id = str(
-                data.get("callerId")
+                data.get("uidN")
+                or params_obj.get("uidN")
+                or data.get("callerId")
                 or data.get("uidFrom")
                 or data.get("fromUid")
                 or data.get("partnerId")
@@ -1244,16 +1257,16 @@ class ZcaPersistentListenerManager:
                 or params_obj.get("uidFrom")
                 or data.get("calleeId")
                 or data.get("uidTo")
-                or data.get("uidN")
                 or ""
             ).strip()
         else:
             partner_id = str(
-                data.get("calleeId")
+                data.get("uidN")
+                or params_obj.get("uidN")
+                or data.get("calleeId")
                 or data.get("callerId")
                 or data.get("uidFrom")
                 or data.get("uidTo")
-                or data.get("uidN")
                 or data.get("partnerId")
                 or params_obj.get("calleeId")
                 or params_obj.get("callerId")
