@@ -5,6 +5,7 @@ on:
 
 jobs:
   diagnose:
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, app]
     defaults:
       run:

@@ -1,0 +1,78 @@
+name: CI Check - Seeding Main
+
+# CI doc lap CHI cho nhanh Production (main).
+# Chan tuyet doi PR gop tu nhanh dev ca nhan hoac lot cau hinh/DB Dev vao main.
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  isolation-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chan dong bo tu nhanh dev & kiem tra cach ly Production
+        run: |
+          if [ "${GITHUB_HEAD_REF}" = "dev" ]; then
+            echo "ERROR: Khong duoc merge nhanh dev ca nhan vao main! Hai moi truong va DB tach biet hoan toan."
+            exit 1
+          fi
+          if [ -f ".github/workflows/deploy-dev.yml" ] || [ -f "docker-compose.dev.yml" ]; then
+            echo "ERROR: Khong duoc dua deploy-dev.yml hoac docker-compose.dev.yml len nhanh main!"
+            exit 1
+          fi
+          if grep -rnE --exclude="ci-main.yml" "10\.30\.195\.32|seeding-dev-test" .github/workflows/ docker-compose.yml deploy.sh 2>/dev/null; then
+            echo "ERROR: Phat hien tham chieu DB Dev trong CI/CD hoac deploy cua nhanh main!"
+            exit 1
+          fi
+          echo "OK: main CI/CD isolation guard passed."
+
+  build-frontend:
+    needs: isolation-guard
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: linkedin-crawler-ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: linkedin-crawler-ui/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (kiem tra loi TypeScript/syntax - Production)
+        run: npm run build
+        env:
+          NEXT_PUBLIC_LINKEDIN_CRAWLER_API_URL: https://seeding.markeeai.com
+          NEXT_PUBLIC_API_FACEBOOK_BASE_URL: https://seeding.markeeai.com
+          NEXT_PUBLIC_LINKEDIN_CRAWLER_API_KEY: secret_api_key
+
+  check-backend:
+    needs: isolation-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: linkedin_group_crawler/requirements.txt
+
+      - name: Kiem tra cu phap Python
+        run: |
+          python -m py_compile $(find linkedin_group_crawler/app -name "*.py")
+
+      - name: Cai dependency backend
+        run: python -m pip install -r linkedin_group_crawler/requirements.txt
+
+      - name: Test Phone Bridge & Zalo Inbound Call
+        env:
+          PYTHONPATH: linkedin_group_crawler
+        run: python -m pytest linkedin_group_crawler/tests/test_phone_bridge.py linkedin_group_crawler/tests/test_zalo_call_inbound.py -q

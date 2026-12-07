@@ -1,36 +1,59 @@
-name: Deploy App (Production)
+name: Deploy Seeding Production (main)
 
-# Deploy len host APP/production (10.120.60.26) - CHI chay khi bam nut
-# "Run workflow" thu cong trong tab Actions tren GitHub, khong tu dong chay
-# khi push/merge code (khac voi Deploy Dev). Dung de kiem soat khi nao code
-# thuc su len production, sau khi da test o dev truoc.
+# =============================================================================
+# PIPELINE DOC LAP CHI DANH CHO BAN PRODUCTION (seeding.markeeai.com)
+# - Nhanh duy nhat : main (TUYET DOI KHONG nhan/dong bo/pull tu nhanh dev)
+# - Host           : APP/Production 10.120.60.26 (runner: [self-hosted, app])
+# - Database       : Production Supabase 10.30.194.82:5432 (seeding.db.markeeai.com)
+# - Ban Dev ca nhan chay tren nhanh, host va DB rieng biet hoan toan.
+# =============================================================================
 on:
   push:
     branches:
       - main
     paths-ignore:
       - '.github/workflows/diagnose-production.yml'
+      - '.github/workflows/ci-main.yml'
+      - '.github/workflows/deploy-crm-*.yml'
       - 'TONGQUAN.md'
       - 'docs/**'
       - '*.md'
   workflow_dispatch:
-    inputs:
-      ref:
-        description: "Nhanh/commit muon deploy (de trong = dung main moi nhat)"
-        required: false
-        default: "main"
+
+concurrency:
+  group: deploy-seeding-main-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, app]
     defaults:
       run:
         working-directory: /opt/apps/seeding_markeeai/scraper-linkedin
     steps:
-      # Host app (10.120.60.26) dung CHUNG cho 3 stack CRM + app: moi lan build backend ~2.35GB
-      # va docker build cache tich luy khong ai don -> / day 100% (21/09: 23.5GB, 10/10: 18.8GB),
-      # runner khong ghi noi log -> job chet o buoc dau "No space left on device" du code khong loi.
-      # Buoc nay chay DAU job: neu dia trong < 8GB thi don truoc khi build.
+      - name: Khoa cung cach ly Production (chi main + DB Production)
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ] || [ "${GITHUB_REF_NAME}" != "main" ]; then
+            echo "ERROR: Pipeline Production CHI duoc phep chay tren nhanh main! (nhan: ${GITHUB_REF})"
+            exit 1
+          fi
+          for env_file in linkedin_group_crawler/.env linkedin_group_crawler/.env.local; do
+            if [ -f "$env_file" ]; then
+              if grep -Eq "^(SUPABASE_URL|DATABASE_URL|DIRECT_DATABASE_URL)=.*(-dev|dev-|dev\.)" "$env_file"; then
+                echo "ERROR: Phat hien URL/DB moi truong dev trong $env_file tren host Production -> ABORT!"
+                exit 1
+              fi
+            fi
+          done
+          if [ -f linkedin_group_crawler/.env ] && ! grep -Eq "seeding\.db\.markeeai\.com|10\.30\.194\.82" linkedin_group_crawler/.env; then
+            echo "ERROR: linkedin_group_crawler/.env tren host APP khong tro dung Production DB -> ABORT!"
+            exit 1
+          fi
+          echo "OK: Production isolation verified (branch=main, host=app, Production DB allowlist matched)."
+
+      # Host app (10.120.60.26) dung CHUNG cho 4 stack CRM + app: moi lan build backend ~2.35GB
+      # va docker build cache tich luy -> neu dia trong < 8GB thi don truoc khi build.
       - name: Dam bao dia con trong
         working-directory: /
         run: |
@@ -43,30 +66,23 @@ jobs:
             df -h / | tail -1
           fi
 
-      - name: Pull code theo ref duoc chon
-        # Da gap thuc te (xem docs/INFRASTRUCTURE.md muc 5.1): buoc dong goi
-        # extension zip o duoi day de lai public/*.zip "dirty" tren host sau
-        # moi lan deploy -> lan deploy KE TIEP bi `git pull` tu choi merge vi
-        # file dang bi sua tay, nhung `|| true` nuot loi nay im lang -> job
-        # van bao thanh cong dù code KHONG duoc cap nhat. Fix: xoa rac build
-        # artifact truoc khi pull (an toan, buoc sau tu build lai tu source),
-        # va bo `|| true` de loi pull thuc su duoc bao ro, khong bi nuot.
+      - name: Pull code nhanh main (doc lap, khong fetch/dong toi dev)
         run: |
-          REF="${{ github.event.inputs.ref || github.ref_name }}"
           git checkout -- linkedin-crawler-ui/public/*.zip || true
           git checkout -- .env || true
-          git fetch origin
-          git checkout "$REF"
-          git reset --hard "origin/$REF"
+          git fetch origin main
+          git checkout -B main origin/main
+          git reset --hard origin/main
+          CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+          if [ "$CURRENT_BRANCH" != "main" ]; then
+            echo "ERROR: Expected branch main, got $CURRENT_BRANCH"
+            exit 1
+          fi
+          echo "===== Production commit on host APP ====="
+          git log -n 1 --oneline
 
-      # Docker build cua frontend chi thay context ./linkedin-crawler-ui nen
-      # KHONG thay duoc thu muc ngoai ../extensions -> npm predev/prebuild se
-      # tu bo qua va dung nguyen public/*.zip da commit tu lan cuoi co ai do
-      # nho tay build+commit lai, de bi cu (bug da gap: sua extensions/ nhung
-      # quen build lai zip). Chay rieng buoc nay tren host (repo day du, thay
-      # ca extensions/ lan linkedin-crawler-ui/) truoc khi build image de zip
-      # luon la ban moi nhat tu source, khong phu thuoc nguoi lam co nho hay
-      # khong.
+      # Build frontend chi thay context ./linkedin-crawler-ui nen dong goi zip extension
+      # rieng tren host truoc khi build image de luon la ban moi nhat tu source.
       - name: Dong goi lai extension zip tu source moi nhat
         run: |
           rm -rf linkedin-crawler-ui/node_modules || true
@@ -76,16 +92,16 @@ jobs:
             node:20-alpine \
             sh -c "npm install --no-package-lock --no-save --no-audit archiver@^8.0.0 && npm run build:extensions && rm -rf node_modules" || true
 
-      - name: Build frontend + backend
-        run: docker compose build frontend backend
+      - name: Build frontend + backend (Production docker-compose.yml)
+        run: docker compose -f docker-compose.yml build frontend backend
 
-      - name: Ap dung migration database 221..231 + 243 (SLA & Zalo Group Alerts)
+      - name: Ap dung migration database Production (10.30.194.82)
         run: |
           docker run --rm -v "$PWD:/repo" postgres:alpine sh -c "psql 'postgresql://postgres.seeding:9Esqznvy_NTKeAFZDwrGh4FICe6Gr08XYBwA5kHzxuY@10.30.194.82:5432/postgres' -f /repo/linkedin_group_crawler/supabase/migrations/221_facebook_messenger_api.sql -f /repo/linkedin_group_crawler/supabase/migrations/222_kpi_call_replacement.sql -f /repo/linkedin_group_crawler/supabase/migrations/223_zalo_inbox_kpi.sql -f /repo/linkedin_group_crawler/supabase/migrations/224_post_call_results_stats_index.sql -f /repo/linkedin_group_crawler/supabase/migrations/225_public_4g_crawler.sql -f /repo/linkedin_group_crawler/supabase/migrations/226_public_rotating_proxies.sql -f /repo/linkedin_group_crawler/supabase/migrations/227_public_crawl_post_audit.sql -f /repo/linkedin_group_crawler/supabase/migrations/228_continuous_4g_loop.sql -f /repo/linkedin_group_crawler/supabase/migrations/229_threads_no_acc_alternating_4g.sql -f /repo/linkedin_group_crawler/supabase/migrations/230_fb_messenger_bridge.sql -f /repo/linkedin_group_crawler/supabase/migrations/231_fb_messenger_relax_daily_limit.sql -f /repo/linkedin_group_crawler/supabase/migrations/243_inbox_sla_and_zalo_group_alerts.sql || true"
 
-      - name: Ap dung container moi
+      - name: Ap dung container moi (Production)
         run: |
-          docker compose up -d --force-recreate frontend backend
+          docker compose -f docker-compose.yml up -d --force-recreate frontend backend
           for i in $(seq 1 20); do
             if docker exec seeding-backend curl -sf -o /dev/null http://127.0.0.1:8000/health; then
               echo "Backend healthy after ${i}x3s"
@@ -93,10 +109,10 @@ jobs:
             fi
             sleep 3
           done
-          docker compose up -d --force-recreate router
+          docker compose -f docker-compose.yml up -d --force-recreate router
           docker image prune -f
 
-      - name: Kiem tra healthcheck
+      - name: Kiem tra healthcheck Production
         run: |
           sleep 4
           curl -sf -o /dev/null http://localhost:8080/ || (echo "Frontend khong phan hoi" && exit 1)
@@ -106,13 +122,6 @@ jobs:
             exit 1
           fi
 
-      # Su co thuc te 2026-09-21: docker build cache tich luy toi 23.5GB (khong
-      # ai prune) lam / day 100% (218MB con trong), runner khong ghi noi log
-      # -> ca 4 lan deploy prod lien tiep fail voi "No space left on device"
-      # ngay o buoc dau, du code khong loi gi. Host nay dung CHUNG cho nhieu
-      # app khac (crm-cloudgate/module/securityzone) nen cache cang tich nhanh.
-      # Fix: don build cache cu (>24h) sau moi lan deploy thanh cong de khong
-      # tich luy vo han, van giu cache gan day de build nhanh.
       - name: Don dep Docker build cache cu
         if: always()
         working-directory: /
