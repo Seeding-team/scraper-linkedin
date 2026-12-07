@@ -46,6 +46,7 @@ services:
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
       DISABLE_ZCA_LISTENERS: "0"
       DISABLE_SLA_ALERT_WORKER: "0"
+      DISABLE_ALL_PLATFORM_CRAWL_24H: "1"
       MESSENGER_BRIDGE_URL: http://messenger-bridge:8090
       # MESSENGER_BRIDGE_KEY lấy từ linkedin_group_crawler/.env (gitignore). Không đặt ở .env gốc:
       # file đó được git theo dõi và bị `git checkout -- .env` mỗi lần deploy.
