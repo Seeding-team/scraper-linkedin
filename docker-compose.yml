@@ -1,12 +1,17 @@
 version: '3.3'
+# =============================================================================
+# DEV-ONLY ROUTER/8080 STACK (nhanh dev — dev.seeding.markeeai.com)
+# Khoa cung domain dev.seeding.markeeai.com + DB Dev (10.30.195.32:5462)
+# Tuyet doi khong tro ve domain/DB Production.
+# =============================================================================
 services:
   frontend:
     build:
       context: ./linkedin-crawler-ui
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_LINKEDIN_CRAWLER_API_URL: https://seeding.markeeai.com/
-        NEXT_PUBLIC_API_FACEBOOK_BASE_URL: https://seeding.markeeai.com/
+        NEXT_PUBLIC_LINKEDIN_CRAWLER_API_URL: https://dev.seeding.markeeai.com/
+        NEXT_PUBLIC_API_FACEBOOK_BASE_URL: https://dev.seeding.markeeai.com/
         NEXT_PUBLIC_LINKEDIN_CRAWLER_API_KEY: secret_api_key
         NEXT_PUBLIC_GOOGLE_CLIENT_ID: 957838257147-3jf82as4b1i0g1js004bkrpa1lhpcvp3.apps.googleusercontent.com
         NEXT_PUBLIC_GMAIL_OAUTH_CLIENT_ID: ${NEXT_PUBLIC_GMAIL_OAUTH_CLIENT_ID:-}
@@ -32,7 +37,7 @@ services:
     container_name: seeding-backend
     restart: unless-stopped
     stop_grace_period: 25s
-    # PID 1 phải reap tiến trình con: LibreOffice (soffice.bin) bị diệt khi timeout sẽ thành zombie nếu uvicorn là PID 1
+    # PID 1 phai reap tien trinh con: LibreOffice (soffice.bin) bi diet khi timeout se thanh zombie neu uvicorn la PID 1
     init: true
     env_file:
       - ./linkedin_group_crawler/.env
@@ -41,14 +46,32 @@ services:
     environment:
       TZ: Asia/Ho_Chi_Minh
       CRM_INSTANCE: markee
-      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-http://localhost:8080}
+      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-https://dev.seeding.markeeai.com}
       ONLYOFFICE_INTERNAL_URL: http://onlyoffice:80
       ONLYOFFICE_PUBLIC_URL: ${ONLYOFFICE_PUBLIC_URL:-http://localhost:8094}
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
+      ALLOWED_LOGIN_EMAILS: "ngminhhoang0934@gmail.com"
+      DISABLE_PUBLIC_REGISTER: "1"
+      DISABLE_THREADS_DEFAULT_KEYWORD_SEED: "1"
+      NICHE_BOT_PROFILE: "shoes_authentic"
       DISABLE_ZCA_LISTENERS: "0"
+      DISABLE_SCHEDULER: "1"
+      DISABLE_ALL_PLATFORM_CRAWL_24H: "0"
+      ENABLE_PUBLIC_4G_24H_STANDALONE: "1"
+      PUBLIC_CRAWL_PROXIES: "http://clarabreiten180:Markeeai%40123%21@103.216.74.218:4554"
+      DISABLE_TELEGRAM_LISTENERS: "1"
+      DISABLE_WHATSAPP_BRIDGES: "0"
+      DISABLE_ZALO_FORWARD_ENGINE: "1"
+      DISABLE_ZALO_AUTOMATION_WORKER: "1"
+      DISABLE_ZALO_PUSH_NOTIFIER: "1"
+      DISABLE_ZALO_CHATWOOT_BRIDGE: "1"
+      SUPABASE_URL: "https://seeding-dev-test.db.markeeai.com"
+      SUPABASE_SERVICE_ROLE_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UiLCJpYXQiOjE3OTQxMzM2OTMsImV4cCI6MjEwOTQ5MzY5M30.CThsrGk6Vic2YIN46XJcryvPF4BvLN0mN7HyYuG6oqQ"
+      DATABASE_URL: "postgresql://postgres.seeding-dev-test:NVaI8iX0cUvhQQ4dXnZ72B4WogfIokmvd6TpUHn80tM@10.30.195.32:5462/postgres"
+      DIRECT_DATABASE_URL: "postgresql://postgres.seeding-dev-test:NVaI8iX0cUvhQQ4dXnZ72B4WogfIokmvd6TpUHn80tM@10.30.195.32:5462/postgres"
+      SUPABASE_DB_PASSWORD: "NVaI8iX0cUvhQQ4dXnZ72B4WogfIokmvd6TpUHn80tM"
+      SUPABASE_STUDIO_URL: "https://seeding-dev-test-studio.db.markeeai.com"
       MESSENGER_BRIDGE_URL: http://messenger-bridge:8090
-      # MESSENGER_BRIDGE_KEY lấy từ linkedin_group_crawler/.env (gitignore). Không đặt ở .env gốc:
-      # file đó được git theo dõi và bị `git checkout -- .env` mỗi lần deploy.
     expose:
       - "8000"
     volumes:
@@ -112,7 +135,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 20s
     env_file:
-      - ./linkedin_group_crawler/.env # chỉ để đọc MESSENGER_BRIDGE_KEY, dùng chung khoá với backend
+      - ./linkedin_group_crawler/.env
     environment:
       TZ: Asia/Ho_Chi_Minh
       BACKEND_WEBHOOK_URL: http://backend:8000/api/all-platform/messenger/webhook/bridge
