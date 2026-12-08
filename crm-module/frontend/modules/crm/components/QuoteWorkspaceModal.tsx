@@ -8360,7 +8360,14 @@ export function QuoteWorkspaceModal({
                     quote.overallDiscountPercent,
                     quote.currency,
                     quote.data?.overallDiscountAmount ?? null,
-                    quote.overallDiscountType ?? null
+                    /* Dung `overallDiscountInputMode` (state local, LUON dong bo
+                     * ngay khi go - xem onChange cac o nhap ben duoi) thay vi
+                     * `quote.overallDiscountType` (field top-level CHI dong bo
+                     * lai sau khi luu+tai lai quote tu server). Doc nham field
+                     * top-level bi "lech" tam thoi trong luc dang go lam
+                     * isAmountMode tinh sai, roi tinh lai TU % da lam tron thay
+                     * vi dung dung so tien da nhap (bug "nhap so chan ra so le"). */
+                    overallDiscountInputMode
                   ).grandTotal)}</strong></div>
                 </div>
               </div>
@@ -9690,7 +9697,10 @@ export function QuoteWorkspaceModal({
                 quote.overallDiscountPercent,
                 quote.currency,
                 quote.data?.overallDiscountAmount ?? null,
-                quote.overallDiscountType ?? null
+                /* Xem comment o khoi "Khách thanh toán" phia tren - dung
+                 * `overallDiscountInputMode` (luon dong bo) thay vi
+                 * `quote.overallDiscountType` (top-level, co the lech tam thoi). */
+                overallDiscountInputMode
               ).grandTotal)}</strong>
             </div>
             <div className="qc-workspace-preview-modal-row">
