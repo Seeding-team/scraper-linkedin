@@ -2304,7 +2304,18 @@ def create_quote(payload: dict, created_by: str | None) -> dict:
             overall_disc = min(_to_decimal(subtotal), _to_decimal(data.get("overallDiscountAmount") or 0))
         elif payload.get("overall_discount_percent"):
             overall_disc = _round_vnd(_to_decimal(subtotal) * _to_decimal(payload.get("overall_discount_percent") or 0) / 100, currency)
-        total = _round_vnd((_to_decimal(subtotal) - overall_disc) + _to_decimal(vat), currency)
+        # BUG THAT DA GAP (2026-12-08): `total` tra ve tu _flatten_computed_items
+        # (dong tren) DA la sum(after_discount + vat) TUNG hang muc - tuc DA
+        # net chiet khau TUNG hang muc (xem _calculate_item: total = after_discount
+        # + vat). Truoc day dong duoi GHI DE bien `total` nay bang cong thuc
+        # "(subtotal GOC - overall_disc) + vat" - subtotal GOC la TONG TIEN
+        # HANG CHUA tru chiet khau tung dong, nen cong thuc do VO TINH BO QUA
+        # HOAN TOAN chiet khau tung hang muc (chi tru duoc overall_disc cap
+        # bao gia). Dung dung formula cua FE (calculateOverallDiscountSummary:
+        # grandTotal = totals.totalAmount - overallDiscountAmount, voi
+        # totals.totalAmount DA net chiet khau tung dong) - lay `total` da tinh
+        # dung o tren, CHI tru them overall_disc.
+        total = _round_vnd(_to_decimal(total) - overall_disc, currency)
 
     quote_number = _next_quote_number()
     now = _now_iso()
@@ -2616,7 +2627,14 @@ def _sync_computed_item_discounts_and_totals(
         has_fixed_diff = True
         overall_disc = _round_vnd(_to_decimal(calc_sub) * _to_decimal(overall_discount_pct) / 100, effective_currency)
 
-    calc_tot = _round_vnd((_to_decimal(calc_sub) - overall_disc) + _to_decimal(calc_vat), effective_currency)
+    # BUG THAT DA GAP (2026-12-08, cung 1 loai voi create_quote() o tren):
+    # `calc_tot` tra ve tu _flatten_computed_items DA la sum(after_discount +
+    # vat) tung hang muc (da net chiet khau tung dong), KHONG duoc ghi de
+    # bang cong thuc "(calc_sub GOC - overall_disc) + calc_vat" - lam vay se
+    # BO QUA HOAN TOAN chiet khau tung hang muc, chi tru duoc overall_disc.
+    # Dung dung formula FE (calculateOverallDiscountSummary): lay `calc_tot`
+    # da tinh dung o tren, CHI tru them overall_disc.
+    calc_tot = _round_vnd(_to_decimal(calc_tot) - overall_disc, effective_currency)
 
     if not has_fixed_diff:
         return
@@ -2727,16 +2745,21 @@ def update_quote(quote_id: str, payload: dict, actor_id: str | None) -> dict:
             effective_price_mode,
             allow_vat_amount_override=allow_vat_override,
         )
-    elif effective_price_mode == "inclusive" or allow_vat_override:
-        # Quote THUONG (khong phai villa) o "inclusive" mode - RPC quote_update
-        # (SQL) khong biet tach VAT ngay ca khi chi luu nhap (khong approve),
-        # nen van phai chay pass Python nay o day thay vi doi toi luc duyet
-        # (khac voi standard-exclusive, von CHAP NHAN de RPC tinh tam, chi
-        # dung lai dung o luc duyet - inclusive thi SAI tu luc nhap, khong
-        # the doi, Sale se thay so sai NGAY khi luu nhap neu khong sua o day).
-        # allow_vat_override (Import Excel): vat_amount literal KHONG duoc de
-        # RPC SQL tinh lai tu % roi doi den luc duyet moi sua - phai dung ngay
-        # luc luu Draft, neu khong Sale se thay so sai tam thoi giua 2 lan luu.
+    elif items_changed:
+        # Quote THUONG (khong phai villa) - TRUOC DAY chi chay pass Python nay
+        # khi "inclusive"/allow_vat_override, con lai (exclusive thuong) CHAP
+        # NHAN de RPC quote_update (SQL) tinh TAM discount_amount = ROUND(
+        # subtotal * discount_percent / 100) tu % DA LAM TRON, doi den luc
+        # duyet (update_and_approve_quote, vo dieu kien goi ham nay) moi sua
+        # dung. Bug that da gap (2026-12-08, "nhập số chẵn...quy đổi qua %
+        # rồi quy ngược lại về tiền"): Sale ap chiet khau SO TIEN co dinh cho
+        # 1 hang muc ("Áp hạng mục" voi itemDiscountInputMode='amount') ngay
+        # trong luc con Draft (update_quote, CHUA duyet) thay roi so SAI tam
+        # thoi (vd nhap 160.000 ra 160.032) - KHONG the cho den luc duyet moi
+        # sua vi Sale thay so sai ngay tren man hinh. Gio goi KHONG DIEU KIEN
+        # moi khi items_changed, dung y het pattern update_and_approve_quote()
+        # da dung tu truoc (ham nay tu kiem tra has_fixed_diff, khong lam gi
+        # them neu khong co chenh lech thuc su - an toan/re khi khong can).
         _sync_computed_item_discounts_and_totals(
             quote_id,
             rpc_items,
