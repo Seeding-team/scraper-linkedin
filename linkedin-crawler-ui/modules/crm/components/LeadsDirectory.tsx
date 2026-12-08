@@ -39,12 +39,20 @@ import type { CrmLeadKpi, CrmLeadRow, CrmLeadStatus } from '../types';
 import { cascadeLossText, cascadeSummaryFromBody, describeCascadeSummary, sumCascadeSummaries, type CascadeSummary } from '../utils/cascadeDelete';
 import { evaluateLeadConditions, icpFromApi, interestLevelFromScore, type LeadRuleFields } from '../utils/leadQualificationRules';
 
-// Main la CRM markee CO DINH (khong co /auth/workspaces/switcher nhu 3
-// clone) - danh sach workspace dich khi sao chep Lead CHI CO 2 clone doc
-// lap con lai, khai bao TINH tai day thay vi goi API.
+// Danh sach workspace dich khi sao chep Lead - gom ca Main (markee) va 3
+// clone doc lap (dung y het COPY_TARGET_OPTIONS cua CrmCustomersDirectory.tsx
+// - feedback "thêm markee vào luôn" + "fix luôn cái lead"). TRUOC DAY chi co
+// dinh 2 gia tri (cloudgate/SECURITYZONE) voi gia dinh SAI la component nay
+// chi chay tren Main; thuc te file nay dung CHUNG cho ca 3 clone. KHONG tu
+// loai tru workspace hien tai o day (giong cach CrmCustomersDirectory.tsx da
+// lam) - backend (_valid_lead_copy_targets() trong crm_lead_service.py) tu
+// loai dung instance dang chay, va se bao loi ro neu chon dung workspace
+// hien tai.
 const COPY_TARGET_OPTIONS: { instance: string; label: string }[] = [
+  { instance: 'markee', label: 'Markee' },
   { instance: 'cloudgate', label: 'CloudGate' },
   { instance: 'SECURITYZONE', label: 'SecurityZone' },
+  { instance: 'timetech', label: 'TimeTech' },
 ];
 
 const STATUS_OPTIONS: Array<{ value: CrmLeadStatus | ''; label: string }> = [
@@ -328,9 +336,10 @@ export function LeadsDirectory() {
     return leadCacheRef.current[editLeadId] || items.find(row => row.id === editLeadId) || null;
   }, [editLeadId, items, leadCacheVersion]);
 
-  // Sao chep Lead (chua convert) sang 1 trong 2 clone CRM doc lap con lai -
-  // Lead goc van giu nguyen o Main (khong phai "chuyen han"). Chi Admin
-  // THAT moi thay/dung duoc (backend cung chan y het).
+  // Sao chep Lead (chua convert) sang 1 trong 3 workspace con lai (Main +
+  // 2 clone khac, loai tru dung instance hien tai) - Lead goc van giu
+  // nguyen o workspace hien tai (khong phai "chuyen han"). Chi Admin THAT
+  // moi thay/dung duoc (backend cung chan y het).
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [copyLeadIds, setCopyLeadIds] = useState<string[]>([]);
   // Moi Lead trong copyLeadIds duoc chon 1 workspace dich RIENG (khong bat
@@ -1830,8 +1839,8 @@ export function LeadsDirectory() {
                 <p className="crm-modal-title">Sao chép sang workspace khác</p>
                 <p className="crm-modal-subtitle">
                   {copyLeadIds.length > 1
-                    ? `Chọn workspace đích riêng cho từng Lead (${copyLeadIds.length} Lead) — Lead gốc vẫn giữ nguyên ở Main.`
-                    : `Tạo 1 bản sao của Lead "${items.find(l => l.id === copyLeadIds[0])?.leadName || ''}" ở workspace khác — Lead gốc vẫn giữ nguyên ở Main.`}
+                    ? `Chọn workspace đích riêng cho từng Lead (${copyLeadIds.length} Lead) — Lead gốc vẫn giữ nguyên ở workspace hiện tại.`
+                    : `Tạo 1 bản sao của Lead "${items.find(l => l.id === copyLeadIds[0])?.leadName || ''}" ở workspace khác — Lead gốc vẫn giữ nguyên ở workspace hiện tại.`}
                 </p>
               </div>
             </header>

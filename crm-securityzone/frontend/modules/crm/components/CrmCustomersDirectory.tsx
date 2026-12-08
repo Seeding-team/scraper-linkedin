@@ -71,11 +71,12 @@ const PRIMARY_ACTION_LABEL: Record<string, string> = {
   current_customer: '+ Upsell',
 };
 
-// Main la CRM markee CO DINH (khong co /auth/workspaces/switcher nhu 3
-// clone) - danh sach workspace dich khi sao chep Khach hang CHI CO 2 clone
-// doc lap con lai, dung y het COPY_TARGET_OPTIONS cua LeadsDirectory.tsx
-// (feedback "cho sao chép khách hàng sang wp khác như lead").
+// Danh sach workspace dich khi di chuyen/sao chep Khach hang - gom ca Main
+// (markee) va 2 clone doc lap con lai (feedback "thêm markee vào luôn" -
+// backend da ho tro san markee trong VALID_TARGET_INSTANCES dung chung voi
+// quote cross-workspace, chi thieu o dropdown FE nay).
 const COPY_TARGET_OPTIONS: { instance: string; label: string }[] = [
+  { instance: 'markee', label: 'Markee' },
   { instance: 'cloudgate', label: 'CloudGate' },
   { instance: 'SECURITYZONE', label: 'SecurityZone' },
   { instance: 'timetech', label: 'TimeTech' },

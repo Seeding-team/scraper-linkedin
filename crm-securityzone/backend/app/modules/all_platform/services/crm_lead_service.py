@@ -77,10 +77,19 @@ _STATUS_DISPLAY_TO_INTERNAL_MAP = {
     "unqualified": "disqualified",
 }
 
-# Main la CRM markee CO DINH (settings.crm_instance = "markee", khong co
-# workspace_domains/switcher nhu 3 clone). Vi vay danh sach dich hop le khi
-# sao chep Lead tu Main chi co the la 2 clone doc lap con lai.
-_MAIN_COPY_TARGET_INSTANCES = ("cloudgate", "SECURITYZONE")
+# Toan bo 4 instance hop le trong he thong (markee = Main, 3 con lai la clone
+# doc lap) - cung 1 "vu tru" voi VALID_TARGET_INSTANCES cua
+# crm_customer_cross_workspace_service.py/cross_workspace_quote_service.py.
+# TRUOC DAY co dinh ("cloudgate", "SECURITYZONE") voi gia dinh SAI la ham
+# copy_lead_to_instance() chi chay tren Main - nhung file nay dung CHUNG cho
+# ca 3 clone (settings.crm_instance khac nhau tuy noi dang chay), nen danh
+# sach dich hop le phai LOAI TRU dung instance HIEN TAI dang chay (xem
+# _valid_lead_copy_targets()), khong phai 1 cap co dinh giong nhau moi noi.
+_ALL_LEAD_INSTANCES = ("markee", "cloudgate", "SECURITYZONE", "timetech")
+
+
+def _valid_lead_copy_targets() -> tuple[str, ...]:
+    return tuple(inst for inst in _ALL_LEAD_INSTANCES if inst != settings.crm_instance)
 
 
 def _normalize_lead_status(row: dict[str, Any]) -> dict[str, Any]:
@@ -710,15 +719,15 @@ def delete_leads_bulk(lead_ids: list[str], user: dict[str, Any], confirm_cascade
 
 def copy_lead_to_instance(lead_id: str, target_instance: str, user: dict[str, Any]) -> dict[str, Any]:
     """Admin-only: TAO 1 BAN SAO cua 1 Lead (dau moi tho, CHUA convert) sang 1
-    clone CRM doc lap khac (cloudgate/SECURITYZONE) - Lead GOC van giu nguyen
-    o Main (khong xoa/doi instance ban goc, khac voi "chuyen han"). Main la
-    CRM markee CO DINH (khong co workspace_domains/switcher nhu 3 clone), nen
-    danh sach dich hop le CHI CO 2 gia tri co dinh (_MAIN_COPY_TARGET_INSTANCES),
-    khong tra cuu tu config nao ca. KHONG cascade gi ca - Lead chua convert
-    thi chua sinh ra Khach hang/Lien he/Co hoi nao ca (xem migration 078).
-    Chan neu da convert: luc do ban sao se khong co y nghia vi da co du lieu
-    downstream rieng cua Main."""
-    if target_instance not in _MAIN_COPY_TARGET_INSTANCES:
+    workspace khac trong 4 instance (markee/cloudgate/SECURITYZONE/timetech) -
+    Lead GOC van giu nguyen o workspace hien tai (khong xoa/doi instance ban
+    goc, khac voi "chuyen han"). Danh sach dich hop le LOAI TRU dung instance
+    dang chay ham nay (xem _valid_lead_copy_targets()). KHONG cascade gi ca -
+    Lead chua convert thi chua sinh ra Khach hang/Lien he/Co hoi nao ca (xem
+    migration 078). Chan neu da convert: luc do ban sao se khong co y nghia vi
+    da co du lieu downstream rieng cua workspace goc."""
+    valid_targets = _valid_lead_copy_targets()
+    if target_instance not in valid_targets:
         raise ValueError(f"Workspace \"{target_instance}\" khong hop le.")
     current = get_lead(lead_id, user)
     if current.get("status") == "sql" or current.get("converted_customer_id"):
