@@ -158,15 +158,25 @@ app = FastAPI(
 )
 
 
+_ALLOWED_CRM_INSTANCES = {
+    "markee": "markee",
+    "cloudgate": "cloudgate",
+    "securityzone": "SECURITYZONE",
+    "timetech": "timetech",
+}
+
+
 @app.middleware("http")
 async def resolve_crm_instance_middleware(request: Request, call_next):
-    """Xác định instance (brand) đang phục vụ request này dựa vào domain
-    trình duyệt gọi vào (Host header), không phải theo process nữa — 1
-    process duy nhất giờ trả lời cho cả crm.markee.vn/crm.markeeai.com/
-    crm.getcloudgate.com/crm.securityzone.vn. Domain lạ (gọi thẳng IP,
-    health-check nội bộ...) rơi về `default_crm_instance` thay vì lỗi."""
-    host = (request.headers.get("host") or "").split(":")[0].strip().lower()
-    instance = settings.instance_domain_map.get(host, settings.default_crm_instance)
+    """Xác định instance (brand) đang phục vụ request này dựa vào header
+    X-CRM-Instance (khi gọi qua Markee App proxy) hoặc domain trình duyệt
+    gọi vào (Host header)."""
+    header_instance = (request.headers.get("x-crm-instance") or "").strip().lower()
+    if header_instance in _ALLOWED_CRM_INSTANCES:
+        instance = _ALLOWED_CRM_INSTANCES[header_instance]
+    else:
+        host = (request.headers.get("host") or "").split(":")[0].strip().lower()
+        instance = settings.instance_domain_map.get(host, settings.default_crm_instance)
     token = set_current_instance(instance)
     try:
         return await call_next(request)

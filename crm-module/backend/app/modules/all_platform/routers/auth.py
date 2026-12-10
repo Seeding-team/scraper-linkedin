@@ -474,3 +474,55 @@ def auth_admin_reset_password(
         return BaseResponse(success=True, message=f"Password for {payload.email} reset to 123123")
     except Exception as e:
         return BaseResponse(success=False, message=str(e))
+
+
+class MarkeeBridgeRequest(BaseModel):
+    email: Optional[str] = None
+
+
+@router.post("/markee-bridge")
+def auth_markee_bridge(
+    payload: MarkeeBridgeRequest,
+    x_crm_bridge_secret: str | None = Header(default=None),
+):
+    """Server-to-server auth bridge for Markee AI webapp proxy.
+    Maps Markee user email -> CRM app_users record and returns a signed CRM JWT."""
+    import os
+    expected = os.getenv("CRM_BRIDGE_SECRET") or "markee-crm-bridge-local"
+    if not x_crm_bridge_secret or x_crm_bridge_secret != expected:
+        raise HTTPException(status_code=403, detail="Invalid bridge secret")
+
+    user = None
+    if payload.email:
+        user = get_user_by_email(payload.email.strip().lower())
+    if not user or not user.get("is_active", True):
+        from app.core.supabase_client import get_supabase_client
+        sb = get_supabase_client()
+        res = (
+            sb.table("app_users")
+            .select("*")
+            .eq("role", "admin")
+            .eq("is_active", True)
+            .limit(1)
+            .execute()
+        )
+        if res.data:
+            user = res.data[0]
+    if not user:
+        raise HTTPException(status_code=404, detail="No active CRM user found")
+
+    token = create_access_token(
+        user_id=str(user["id"]),
+        email=str(user.get("email") or ""),
+        role=str(user.get("role") or "admin"),
+    )
+    return {
+        "success": True,
+        "access_token": token,
+        "user": {
+            "id": str(user["id"]),
+            "email": user.get("email"),
+            "name": user.get("name") or user.get("email"),
+            "role": user.get("role") or "admin",
+        },
+    }
