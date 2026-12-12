@@ -37,54 +37,95 @@ PROFILE_KEY_SHOES = "shoes_authentic"
 CATEGORY_TYPE_NICHE_PROFILE = "niche_bot_profile"
 
 SHOE_NEED_CATEGORIES: tuple[str, ...] = (
-    "authentic_shoes",
-    "gym_indoor",
+    "barefoot_shoes",
+    "flat_feet",
+    "foot_health",
     "trail_trekking",
+    "gym_indoor",
     "running_outdoor",
+    "authentic_shoes",
     "shoe_shop_inquiry",
     "other",
 )
 
 SHOE_CATEGORY_LABELS: dict[str, str] = {
-    "authentic_shoes": "Giày chính hãng (Auth)",
-    "gym_indoor": "Giày tập Gym & Indoor",
+    "barefoot_shoes": "Giày Barefoot / Chân trần",
+    "flat_feet": "Bàn chân bẹt (Flat Feet)",
+    "foot_health": "Bệnh lý & Đau bàn chân",
     "trail_trekking": "Giày Trail & Trekking",
+    "gym_indoor": "Giày tập Gym & Indoor",
     "running_outdoor": "Giày chạy & Outdoor",
+    "authentic_shoes": "Sneaker & Giày chính hãng",
     "shoe_shop_inquiry": "Hỏi chỗ mua / Shop uy tín",
     "other": "Thể thao khác",
 }
 
 DEFAULT_SHOE_TOPICS: tuple[str, ...] = (
-    "Giày Chính Hãng",
-    "Giày Tập Gym & Indoor",
-    "Giày Trail & Trekking",
-    "Tìm Shop / Chỗ Mua Giày",
+    "Barefoot Shoes",
+    "Bàn Chân Bẹt",
+    "Bệnh Lý Bàn Chân",
+    "Gym · Trail · Trekking",
+    "Sneaker & Chỗ Mua Giày",
 )
 
 DEFAULT_SHOE_THREADS_KEYWORDS: tuple[str, ...] = (
-    "mua giày chính hãng ở đâu",
-    "giày tập gym nên mua",
-    "giày đi trail trekking",
-    "giày chạy bộ outdoor",
-    "giày indoor cầu lông pickleball",
-    "shop bán giày auth uy tín",
-    "gợi ý giày leo núi",
-    "tư vấn giày tập tạ squat",
+    "barefoot",
+    "giày barefoot",
+    "barefoot shoes",
+    "giày chân trần",
+    "zero drop",
+    "wide toe box",
+    "vivobarefoot",
+    "vibram",
+    "bàn chân bẹt",
+    "chân bẹt",
+    "flat feet",
+    "giày chân bẹt",
+    "chân bè",
+    "lót giày chỉnh hình",
+    "sụp vòm chân",
+    "viêm cân gan chân",
+    "đau gót chân",
+    "gai gót chân",
+    "đau lòng bàn chân",
+    "vẹo ngón chân cái",
+    "hallux valgus",
+    "đau bàn chân",
+    "lật cổ chân",
+    "giày tập gym",
+    "giày squat",
+    "giày trail",
+    "giày trekking",
+    "giày leo núi",
+    "giày chạy bộ",
+    "giày indoor",
+    "sneaker",
+    "giày sneaker",
+    "mua giày ở đâu",
+    "shop giày uy tín",
+    "giày chính hãng",
+    "check legit giày",
 )
 
 DEFAULT_SHOE_BOT_PROFILE: dict[str, Any] = {
     "profile_key": PROFILE_KEY_SHOES,
     "enabled": True,
-    "bot_name": "BOT Seeding Giày Chính Hãng & Outdoor (Dev)",
-    "shop_name": "Shop Giày Chính Hãng (Gym · Trail · Trekking · Indoor/Outdoor)",
+    "bot_name": "BOT Seeding Giày Barefoot · Sneaker · Gym/Trail · Bàn Chân (Dev)",
+    "shop_name": "Shop Giày Chính Hãng (Barefoot · Sneaker · Gym/Trail · Hỗ Trợ Bàn Chân)",
     "shop_products": (
-        "Giày chính hãng 100% (bao check legit): giày tập gym / lifting / training trong nhà (indoor), "
-        "giày chạy trail & trekking leo núi bám đường, giày thể thao outdoor & chạy bộ hằng ngày."
+        "Giày Barefoot (chân trần, mũi rộng wide toe box, đế zero-drop), Sneaker chính hãng, "
+        "giày tập gym/lifting/indoor, giày chạy trail & trekking, và các dòng giày hỗ trợ người "
+        "bàn chân bẹt / đau gót / viêm cân gan chân / chân bè."
     ),
     "purchase_channels": (
         "Nhắn trực tiếp bên mình (hoặc điền link Shopee / Website / Zalo / Địa chỉ cửa hàng của bạn tại đây)"
     ),
     "brand_focus": [
+        "Vivobarefoot",
+        "Xero Shoes",
+        "Altra",
+        "Vibram FiveFingers",
+        "Saguaro",
         "Nike",
         "Adidas",
         "Asics",
@@ -97,9 +138,9 @@ DEFAULT_SHOE_BOT_PROFILE: dict[str, Any] = {
         "On Running",
     ],
     "custom_reply_cta": (
-        "Bên mình có sẵn nhiều mẫu giày chính hãng (bao check auth) chuyên cho tập gym, chạy trail, "
-        "trekking & hoạt động indoor/outdoor. Bạn xem mẫu và đặt mua tại {purchase_channels} "
-        "hoặc nhắn mình tư vấn size/form chân chuẩn nhất nha!"
+        "Bên mình có sẵn các dòng giày Barefoot (mũi rộng, zero-drop), Sneaker chính hãng & giày "
+        "tập gym / trail / trekking hỗ trợ tốt cho bàn chân bẹt và người hay đau bàn chân. "
+        "Bạn xem mẫu và đặt mua tại {purchase_channels} hoặc nhắn mình tư vấn form chân & size chuẩn nhất nha!"
     ),
     "negative_keywords": [
         "rep 1:1",
@@ -112,6 +153,12 @@ DEFAULT_SHOE_BOT_PROFILE: dict[str, Any] = {
         "tuyển ctv",
         "thanh lý cả lô",
         "nhận order giá gốc",
+        "tủ giày",
+        "kệ giày",
+        "giày bảo hộ",
+        "giày công trình",
+        "phòng khám",
+        "đặt lịch khám",
     ],
     "updated_at": None,
 }
@@ -140,11 +187,46 @@ _SHOE_SELLER_PHRASES: tuple[str, ...] = (
     "inbox em báo giá",
     "ib shop tư vấn",
     "inbox shop tư vấn",
+    "inbox em tư vấn",
+    "ib em tư vấn",
+    "inbox em nhé",
+    "ib em nhé",
+    "nhắn tin shop tư vấn",
+    "bên em luôn sẵn",
+    "sẵn sàng phục vụ",
+    "giày bảo hộ",
+    "giày đi công trình",
+    "phòng khám chuyên khoa",
+    "đặt lịch thăm khám",
+    "chiropractic",
+    "bác sĩ tư vấn miễn phí",
+    "liên hệ phòng khám",
+    "ưu đãi khám",
+    "lót giày y khoa bên em",
+    "xưởng đóng giày",
     "ship cod toàn quốc",
     "fullbox bill túi",
     "full box bill tag",
     "giá học sinh sinh viên",
     "sale sập sàn",
+)
+
+_SHOE_HARD_NOISE_PHRASES: tuple[str, ...] = (
+    "tủ giày",
+    "tủ đựng giày",
+    "kệ giày",
+    "kệ để giày",
+    "sửa giày",
+    "đóng đế giày",
+    "giày bảo hộ",
+    "giày công trình",
+    "giày nhà xưởng",
+    "giày cao gót",
+    "xi đánh giày",
+    "giặt giày",
+    "vệ sinh giày",
+    "tẩy ố giày",
+    "spa giày",
 )
 
 _SHOE_ANTI_SELLER_BUYER_CUES: tuple[str, ...] = (
@@ -198,9 +280,101 @@ _SHOE_BUYER_INTENT_PHRASES: tuple[str, ...] = (
     "đi leo núi nên",
     "mới tập gym nên",
     "chơi pickleball nên",
+    "barefoot",
+    "bàn chân bẹt nên",
+    "chân bẹt đi giày",
+    "đau gót chân nên",
+    "viêm cân gan chân nên",
+    "hallux valgus nên",
+    "bị bàn chân bẹt",
+    "bị viêm cân gan chân",
+    "bị đau gót chân",
+    "bị lật cổ chân",
+    "cách khắc phục bàn chân bẹt",
+    "tập gì cho bàn chân bẹt",
+    "giày nào đỡ đau",
+    "mang giày bị đau",
+    "đi giày bị cấn",
+    "xin kinh nghiệm",
+    "có ai bị",
+    "ai dùng barefoot",
+    "review barefoot",
 )
 
 _SHOE_DOMAIN_GROUPS: dict[str, tuple[str, ...]] = {
+    "barefoot_shoes": (
+        "barefoot",
+        "giày barefoot",
+        "barefoot shoe",
+        "barefoot shoes",
+        "chân trần",
+        "giày chân trần",
+        "zero drop",
+        "zero-drop",
+        "wide toe box",
+        "toe box rộng",
+        "mũi rộng",
+        "đế mỏng",
+        "tối giản",
+        "minimalist",
+        "vivobarefoot",
+        "xero shoes",
+        "xero",
+        "fivefingers",
+        "vibram",
+        "saguaro",
+        "vapor glove",
+        "trail glove",
+        "altra",
+    ),
+    "flat_feet": (
+        "bàn chân bẹt",
+        "chân bẹt",
+        "flat feet",
+        "flat foot",
+        "sụp vòm",
+        "vòm chân thấp",
+        "không có vòm",
+        "đổ cổ chân",
+        "lệch trục cổ chân",
+        "overpronation",
+        "bàn chân phẳng",
+        "chân chữ x",
+        "tập vòm chân",
+        "lót chỉnh hình",
+        "lót giày chỉnh hình",
+    ),
+    "foot_health": (
+        "viêm cân gan chân",
+        "đau gót chân",
+        "gai gót chân",
+        "plantar fasciitis",
+        "đau lòng bàn chân",
+        "đau gan bàn chân",
+        "đau vòm chân",
+        "đau mũi chân",
+        "đau bàn chân",
+        "vẹo ngón chân cái",
+        "ngón chân cái vẹo",
+        "biến dạng ngón cái",
+        "hallux valgus",
+        "bunion",
+        "cục u ngón chân",
+        "viêm gân achilles",
+        "đau gân achilles",
+        "lật cổ chân",
+        "bong gân cổ chân",
+        "đau ống đồng",
+        "shin splints",
+        "chân bè",
+        "bàn chân bè",
+        "ngón chân bị ép",
+        "phồng rộp ngón chân",
+        "mỏi bàn chân",
+        "tê bàn chân",
+        "bệnh lý bàn chân",
+        "đau khớp cổ chân",
+    ),
     "trail_trekking": (
         "trail",
         "trekking",
@@ -509,7 +683,8 @@ def build_shoe_scoring_system_prompt(profile: Optional[dict[str, Any]] = None) -
     prof = profile or get_profile_sync()
     brands = ", ".join(prof.get("brand_focus") or DEFAULT_SHOE_BOT_PROFILE["brand_focus"])
     return (
-        "Bạn là chuyên gia AI thẩm định Lead cho NGÁCH GIÀY CHÍNH HÃNG & THỂ THAO INDOOR/OUTDOOR tại Việt Nam.\n"
+        "Bạn là chuyên gia AI thẩm định Lead cho NGÁCH GIÀY BAREFOOT, SNEAKER CHÍNH HÃNG, GYM/TRAIL/TREKKING "
+        "& HỖ TRỢ BÀN CHÂN BẸT / BỆNH LÝ BÀN CHÂN tại Việt Nam.\n"
         f"Sản phẩm bên mình bán: {prof.get('shop_products')}\n"
         f"Các thương hiệu tiêu biểu: {brands}\n\n"
         "NHIỆM VỤ: Đọc bài đăng mạng xã hội (Threads / Facebook / Instagram) và trả về JSON:\n"
@@ -517,16 +692,16 @@ def build_shoe_scoring_system_prompt(profile: Optional[dict[str, Any]] = None) -
         '  "score": <số nguyên 0..100>,\n'
         '  "is_competitor": <true | false>,\n'
         '  "is_buyer": <true | false>,\n'
-        '  "need_category": "<authentic_shoes|gym_indoor|trail_trekking|running_outdoor|shoe_shop_inquiry|other>",\n'
+        '  "need_category": "<barefoot_shoes|flat_feet|foot_health|trail_trekking|gym_indoor|running_outdoor|authentic_shoes|shoe_shop_inquiry|other>",\n'
         '  "reason": "<lý do tiếng Việt ngắn gọn dưới 180 ký tự>",\n'
         '  "contact_phone": "<SĐT khách hàng nếu có trong bài, hoặc null>"\n'
         "}\n\n"
         "QUY TẮC CHẤM ĐIỂM NGHIÊM NGẶT:\n"
-        "- score 75–100 (is_buyer=true, is_competitor=false): Người đăng ĐANG TÌM MUA, xin gợi ý, xin review giày tập gym, "
-        "giày đi trail/trekking/leo núi, giày indoor (cầu lông/pickleball/gym), giày chạy bộ outdoor, hoặc hỏi shop/chỗ mua giày chính hãng uy tín, hỏi chọn size/chân bè.\n"
-        "- score 45–74 (is_buyer=true, is_competitor=false): Người đăng nêu vấn đề đau chân, trơn trượt khi trekking/tập gym, giày cũ hỏng, chuẩn bị đi leo núi/vào phòng gym -> tiềm năng seeding giới thiệu giày.\n"
-        "- score 0 (is_competitor=true, is_buyer=false): Shop/cá nhân ĐĂNG BÁN GIÀY, xả kho, tuyển sỉ/CTV, nhận order, hàng rep 1:1/siêu cấp, hoặc đăng pass giày cũ.\n"
-        "- score 0–25 (is_buyer=false): Meme, câu chuyện đùa/cãi nhau có chữ 'giày' (vd: tháo giày, ném giày, giặt giày), tin tức giải trí không có nhu cầu mua hay đổi giày.\n"
+        "- score 75–100 (is_buyer=true, is_competitor=false): Người đăng ĐANG TÌM MUA, xin gợi ý, xin review giày barefoot (chân trần/zero-drop/mũi rộng), "
+        "sneaker chính hãng, giày tập gym/squat/indoor, giày đi trail/trekking/leo núi, giày chạy bộ outdoor, hoặc đang bị bàn chân bẹt / viêm cân gan chân / đau gót / hallux valgus tìm giày phù hợp.\n"
+        "- score 55–74 (is_buyer=true, is_competitor=false): Người đăng chia sẻ vấn đề bàn chân bẹt, đau gót/gan bàn chân, cấn mũi ngón cái, trơn trượt khi trekking/tập gym, chuẩn bị leo núi/vào gym -> tiềm năng seeding tư vấn & giới thiệu giày rất cao.\n"
+        "- score 0 (is_competitor=true, is_buyer=false): Shop/cá nhân/phòng khám ĐĂNG BÁN GIÀY, bán lót, đặt lịch khám, xả kho, tuyển sỉ/CTV, nhận order, hàng rep 1:1/siêu cấp, giày bảo hộ công trình, hoặc pass giày cũ.\n"
+        "- score 0–25 (is_buyer=false): Đồ nội thất (tủ giày, kệ giày), dịch vụ vệ sinh/sửa giày, hoặc meme/chuyện đùa có chữ 'giày' (tháo giày, ném giày) không có nhu cầu mua giày.\n"
         "- BẮT BUỘC chỉ trả về JSON hợp lệ."
     )
 
@@ -553,30 +728,44 @@ def build_shoe_comment(
     cat = (need_category or "").strip().lower()
     content_norm = _normalize_text(post_content)
 
-    if cat == "trail_trekking" or any(w in content_norm for w in ("trail", "trekking", "hiking", "leo núi")):
+    if cat == "barefoot_shoes" or any(w in content_norm for w in ("barefoot", "chân trần", "zero drop", "zero-drop", "wide toe box", "mũi rộng")):
         opener = (
-            "Đi trail hay trekking quan trọng nhất là đôi giày bám đá/bùn tốt, bảo vệ mũi chân và thoát nước/chống trượt ổn. "
-            f"Bên {shop_name} đang có sẵn mấy dòng trail & trekking chính hãng (Salomon, Hoka, Merrell...) bao check auth. "
+            "Đi barefoot chuẩn giúp 5 ngón chân xòe tự nhiên (wide toe box) và đế zero-drop mỏng linh hoạt để giữ thăng bằng cực vững khi tập gym, đi bộ hay đi trail. "
+            f"Bên {shop_name} có sẵn nhiều dòng barefoot chính hãng phù hợp từng bài tập & địa hình. "
+        )
+    elif cat == "flat_feet" or any(w in content_norm for w in ("bàn chân bẹt", "chân bẹt", "flat feet", "sụp vòm")):
+        opener = (
+            "Người bàn chân bẹt nên kết hợp tập khỏe cơ vòm chân và ưu tiên đôi có hộp mũi rộng (tránh bóp mũi gây lệch trục) hoặc độ nâng/ôm gót chuẩn để đi lâu không mỏi. "
+            f"Bên {shop_name} có sẵn các mẫu sneaker, training và barefoot chính hãng chuyên cho form chân bè/chân bẹt. "
+        )
+    elif cat == "foot_health" or any(w in content_norm for w in ("viêm cân gan chân", "đau gót chân", "gai gót chân", "hallux valgus", "bunion", "vẹo ngón chân cái", "đau lòng bàn chân", "lật cổ chân")):
+        opener = (
+            "Đau gót, viêm cân gan chân hay cấn ngón cái thường nặng hơn khi đi giày mũi nhọn/đế quá cứng hoặc quá cao gót. Bạn nên ưu tiên đôi mũi rộng giải phóng ngón, êm gót và bám vững cổ chân. "
+            f"Bên {shop_name} tư vấn rất kỹ theo đúng tình trạng bàn chân và có sẵn nhiều dòng giày chính hãng dễ chịu cho chân nhạy cảm. "
+        )
+    elif cat == "trail_trekking" or any(w in content_norm for w in ("trail", "trekking", "hiking", "leo núi")):
+        opener = (
+            "Đi trail hay trekking quan trọng nhất là đôi giày bám đá/bùn tốt, mũi rộng không kích ngón khi đổ dốc và thoát nước/chống trượt ổn. "
+            f"Bên {shop_name} đang có sẵn mấy dòng trail, trekking & barefoot trail chính hãng bao check auth. "
         )
     elif cat == "gym_indoor" or any(w in content_norm for w in ("gym", "squat", "deadlift", "pickleball", "cầu lông", "indoor")):
         opener = (
-            "Tập gym hay chơi thể thao indoor bạn ưu tiên đôi đế phẳng vững, bám sàn và ôm cổ chân cho an toàn khớp nhé. "
-            f"Bên {shop_name} có sẵn các dòng training & indoor chính hãng đi cực êm và chắc chân. "
+            "Tập gym, squat hay thể thao indoor bạn ưu tiên đôi đế phẳng zero-drop/ít lún, bám sàn và mở rộng bàn chân để phát lực an toàn khớp nhé. "
+            f"Bên {shop_name} có sẵn các dòng barefoot tập gym & training chính hãng cực vững chân. "
         )
     elif cat == "running_outdoor" or any(w in content_norm for w in ("chạy bộ", "running", "outdoor", "đi bộ")):
         opener = (
-            "Chạy bộ hoặc vận động outdoor nhiều bạn nên chọn đôi đệm êm, thoáng khí và đúng form bàn chân để đỡ mỏi gối/gót. "
-            f"Bên {shop_name} sẵn nhiều mẫu chính hãng Asics, Nike, Adidas, New Balance, On Running để bạn chọn đúng nhu cầu. "
+            "Chạy bộ hoặc vận động outdoor nhiều bạn nên chọn đôi vừa đúng form bàn chân, thoáng khí và phân bổ lực tốt để đỡ mỏi gối/gót. "
+            f"Bên {shop_name} sẵn nhiều mẫu chính hãng Asics, Hoka, Altra, New Balance, Vivobarefoot để bạn chọn đúng nhu cầu. "
         )
     elif cat == "shoe_shop_inquiry" or any(w in content_norm for w in ("ở đâu", "shop nào", "uy tín", "chính hãng", "auth")):
         opener = (
-            f"Nếu bạn đang tìm chỗ mua giày chính hãng 100% bao check legit (đủ dòng tập gym, trail, trekking, indoor/outdoor), "
+            f"Nếu bạn đang tìm chỗ mua giày chính hãng 100% bao check legit (đủ dòng Barefoot, Sneaker, tập Gym, Trail/Trekking & hỗ trợ bàn chân bẹt), "
             f"bên {shop_name} đang có sẵn nhiều size đẹp và tư vấn form chân rất kỹ. "
         )
     else:
         opener = (
-            f"Bạn tham khảo thử bên {shop_name} nha — chuyên các dòng giày chính hãng cho tập gym, chạy trail, "
-            "trekking và vận động trong nhà/ngoài trời, bao check auth đàng hoàng. "
+            f"Bạn tham khảo thử bên {shop_name} nha — chuyên giày Barefoot, Sneaker chính hãng và các dòng cho tập gym, trail/trekking & bàn chân nhạy cảm, bao check auth đàng hoàng. "
         )
 
     return f"{opener}{cta_tail}".strip()
@@ -614,8 +803,37 @@ def score_shoe_post_offline(
             "suggested_comment": None,
         }
 
+    core_override_terms = ("barefoot", "bàn chân bẹt", "viêm cân gan chân", "hallux valgus", "trail", "trekking", "tập gym", "sneaker")
+    if any(noise in norm for noise in _SHOE_HARD_NOISE_PHRASES) and not any(t in norm for t in core_override_terms):
+        return {
+            "score": 10,
+            "is_competitor": False,
+            "is_buyer": False,
+            "reason": "[BOT Giày] Không đúng ngách giày thể thao/barefoot/chăm sóc chân (tủ giày/bảo hộ/vệ sinh).",
+            "need_category": "other",
+            "contact_phone": None,
+            "suggested_comment": None,
+        }
+
     has_buyer_intent = any(p in norm for p in _SHOE_BUYER_INTENT_PHRASES) or (
-        "?" in norm and any(w in norm for w in ("giày", "sneaker", "size", "trail", "trekking", "gym"))
+        "?" in norm
+        and any(
+            w in norm
+            for w in (
+                "giày",
+                "sneaker",
+                "barefoot",
+                "size",
+                "trail",
+                "trekking",
+                "gym",
+                "bàn chân bẹt",
+                "chân bẹt",
+                "đau gót",
+                "gan chân",
+                "ngón cái",
+            )
+        )
     )
 
     if any(idiom in norm for idiom in _SHOE_NOISE_IDIOM_PHRASES) and not has_buyer_intent:
@@ -636,8 +854,13 @@ def score_shoe_post_offline(
         if hits:
             cat_hits[cat] = hits
 
-    mentions_shoe_core = "giày" in norm or "sneaker" in norm or any(
-        b.lower() in norm for b in (prof.get("brand_focus") or [])
+    mentions_shoe_core = (
+        "giày" in norm
+        or "sneaker" in norm
+        or bool(cat_hits.get("barefoot_shoes"))
+        or bool(cat_hits.get("flat_feet"))
+        or bool(cat_hits.get("foot_health"))
+        or any(b.lower() in norm for b in (prof.get("brand_focus") or []))
     )
 
     if not mentions_shoe_core and not cat_hits:
@@ -645,7 +868,7 @@ def score_shoe_post_offline(
             "score": 15,
             "is_competitor": False,
             "is_buyer": False,
-            "reason": "[BOT Giày] Không liên quan tới giày chính hãng / gym / trail / trekking.",
+            "reason": "[BOT Giày] Không liên quan tới barefoot / sneaker / gym / trail / bàn chân bẹt.",
             "need_category": "other",
             "contact_phone": None,
             "suggested_comment": None,
@@ -665,6 +888,24 @@ def score_shoe_post_offline(
             "vào phòng gym",
             "bắt đầu tập gym",
             "đánh pickleball",
+            "bàn chân bẹt",
+            "chân bẹt",
+            "flat feet",
+            "viêm cân gan chân",
+            "đau gót chân",
+            "gai gót chân",
+            "đau lòng bàn chân",
+            "đau bàn chân",
+            "hallux valgus",
+            "bunion",
+            "vẹo ngón chân cái",
+            "lật cổ chân",
+            "mỏi bàn chân",
+            "ngón chân bị ép",
+            "barefoot",
+            "zero drop",
+            "wide toe box",
+            "chân bè",
         )
     )
 
@@ -681,18 +922,29 @@ def score_shoe_post_offline(
 
     # Choose best category priority
     need_category = "authentic_shoes"
-    for candidate_cat in ("trail_trekking", "gym_indoor", "shoe_shop_inquiry", "running_outdoor", "authentic_shoes"):
+    for candidate_cat in (
+        "barefoot_shoes",
+        "flat_feet",
+        "foot_health",
+        "trail_trekking",
+        "gym_indoor",
+        "shoe_shop_inquiry",
+        "running_outdoor",
+        "authentic_shoes",
+    ):
         if cat_hits.get(candidate_cat):
             need_category = candidate_cat
             break
 
-    score = 58
+    score = 62 if need_category in ("barefoot_shoes", "flat_feet", "foot_health") else 58
     if has_buyer_intent:
         score += 22
     if cat_hits:
         score += min(12, sum(len(v) for v in cat_hits.values()) * 4)
     if cat_hits.get("shoe_shop_inquiry") or "chính hãng" in norm or "auth" in norm:
         score += 6
+    if need_category in ("flat_feet", "foot_health") and soft_need and score < 72:
+        score = 74
     score = max(45, min(96, score))
 
     # Extract optional VN phone number
@@ -729,8 +981,8 @@ def build_shoe_ai_comment_system_prompt(profile: Optional[dict[str, Any]] = None
         f"Sản phẩm chính: {prof.get('shop_products')}. "
         f"Kênh/chỗ mua hàng của shop: {channels}.\n"
         "Hãy viết 1 bình luận tiếng Việt tự nhiên, chân thành (2–3 câu ngắn gọn), đúng trọng tâm vấn đề của người đăng "
-        "(giày tập gym/indoor, trail/trekking, chạy bộ outdoor hoặc hỏi chỗ mua giày chính hãng), "
-        "khéo léo giới thiệu giày bên shop và chỉ rõ chỗ mua/liên hệ của shop. "
+        "(giày barefoot/chân trần, sneaker chính hãng, giày tập gym/trail/trekking, bàn chân bẹt hoặc bệnh lý/đau bàn chân), "
+        "khéo léo giới thiệu mẫu giày phù hợp bên shop và chỉ rõ chỗ mua/liên hệ của shop. "
         "Không dùng ngôn ngữ sến, không đặt trong dấu ngoặc kép."
     )
 

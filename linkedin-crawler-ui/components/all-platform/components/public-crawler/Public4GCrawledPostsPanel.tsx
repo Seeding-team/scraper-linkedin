@@ -41,7 +41,10 @@ const NEED_CATEGORY_LABELS: Record<string, string> = {
   app: "Mobile App",
   landing_page: "Landing Page",
   software: "Phần mềm / Tool",
-  authentic_shoes: "Giày chính hãng (Auth)",
+  barefoot_shoes: "Giày Barefoot / Chân trần",
+  flat_feet: "Bàn chân bẹt (Flat Feet)",
+  foot_health: "Bệnh lý & Đau bàn chân",
+  authentic_shoes: "Sneaker & Giày chính hãng",
   gym_indoor: "Giày tập Gym & Indoor",
   trail_trekking: "Giày Trail & Trekking",
   running_outdoor: "Giày chạy & Outdoor",
@@ -247,7 +250,7 @@ export function Public4GCrawledPostsPanel() {
   const [nicheRescoring, setNicheRescoring] = useState(false);
   const [nicheFeedback, setNicheFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [nicheTestText, setNicheTestText] = useState(
-    "Mọi người gợi ý giúp mình đôi giày chính hãng vừa tập gym vừa đi trekking nhẹ ở đâu mua uy tín với ạ?"
+    "Mình bị bàn chân bẹt và hay đau gót khi đi trail trekking với tập gym, mọi người gợi ý giày barefoot hoặc sneaker mũi rộng nào ổn ạ?"
   );
   const [nicheTestRes, setNicheTestRes] = useState<NicheBotTestResponse | null>(null);
   const [nicheTesting, setNicheTesting] = useState(false);

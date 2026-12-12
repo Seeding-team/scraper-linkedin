@@ -114,3 +114,98 @@ def test_dev_shoe_mode_scores_buyers_and_filters_sellers_and_memes(
     )
     assert "Hoàng Authentic Shoes" in ai_reply
     assert "https://shopee.vn/hoang-shoes" in ai_reply
+
+
+def test_dev_shoe_mode_barefoot_flat_feet_foot_health_sneaker_and_hard_noise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NICHE_BOT_PROFILE", "shoes_authentic")
+    monkeypatch.setattr(settings, "niche_bot_profile", "shoes_authentic")
+    monkeypatch.setattr(settings, "openai_api_key", "")
+    niche_bot_service.invalidate_profile_cache()
+
+    sample_profile = {
+        **niche_bot_service.DEFAULT_SHOE_BOT_PROFILE,
+        "shop_name": "Hoàng Authentic Shoes",
+        "purchase_channels": "https://shopee.vn/hoang-shoes · Zalo 0909123456",
+    }
+    monkeypatch.setattr(niche_bot_service, "get_profile_sync", lambda force_refresh=False: sample_profile)
+
+    # 1. Barefoot shoes buyer (gym + trail/trekking)
+    bf_res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Tìm đôi barefoot shoes mũi rộng zero drop vừa tập gym vừa đi trekking trail cuối tuần thì chọn dòng nào ạ?"
+        )
+    )
+    assert bf_res is not None
+    assert bf_res["is_buyer"] is True
+    assert bf_res["is_competitor"] is False
+    assert bf_res["score"] >= 75
+    assert bf_res["need_category"] == "barefoot_shoes"
+    assert "barefoot" in (bf_res.get("suggested_comment") or "").lower()
+    assert "https://shopee.vn/hoang-shoes" in (bf_res.get("suggested_comment") or "")
+
+    # 2. Flat feet post WITHOUT typing the word "giày"
+    flat_res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Mình bị bàn chân bẹt nên đi bộ nhiều hay bị mỏi lòng bàn chân với đổ cổ chân, có cách nào chọn đồ hỗ trợ đỡ đau không mọi người?"
+        )
+    )
+    assert flat_res is not None
+    assert flat_res["is_buyer"] is True
+    assert flat_res["is_competitor"] is False
+    assert flat_res["score"] >= 70
+    assert flat_res["need_category"] == "flat_feet"
+    assert "bàn chân bẹt" in (flat_res.get("suggested_comment") or "").lower()
+
+    # 3. Foot health pathology post (viêm cân gan chân / đau gót chân / hallux valgus)
+    health_res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Có ai bị viêm cân gan chân với đau gót chân sáng ngủ dậy bước xuống đất nhói không, giờ phải đổi sang loại nào cho đỡ?"
+        )
+    )
+    assert health_res is not None
+    assert health_res["is_buyer"] is True
+    assert health_res["score"] >= 70
+    assert health_res["need_category"] == "foot_health"
+
+    # 4. Sneaker buyer
+    sneaker_res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Mọi người gợi ý giúp mình đôi sneaker chính hãng đi êm hàng ngày cho chân hơi bè tầm 2tr với!"
+        )
+    )
+    assert sneaker_res is not None
+    assert sneaker_res["is_buyer"] is True
+    assert sneaker_res["score"] >= 70
+    assert sneaker_res["need_category"] in ("foot_health", "authentic_shoes")
+
+    # 5. Dev DB false positives now rejected cleanly
+    cabinet_res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Tớ cần tìm shop nào bán tủ giày và kệ gương như ảnh ở Hà Nội ạ"
+        )
+    )
+    assert cabinet_res is not None
+    assert cabinet_res["is_buyer"] is False
+    assert cabinet_res["score"] < 30
+
+    safety_boot_res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Đầu tuần hơi thiếu năng lượng! Còn giày bảo hộ thì bên em vẫn luôn sẵn sàng phục vụ anh chị đi công trình inbox em tư vấn nhé!"
+        )
+    )
+    assert safety_boot_res is not None
+    assert safety_boot_res["is_competitor"] is True
+    assert safety_boot_res["is_buyer"] is False
+    assert safety_boot_res["score"] == 0
+
+    clinic_res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Phòng khám chuyên khoa bàn chân bẹt chuẩn Mỹ, đặt lịch thăm khám miễn phí ngay hôm nay!"
+        )
+    )
+    assert clinic_res is not None
+    assert clinic_res["is_competitor"] is True
+    assert clinic_res["is_buyer"] is False
+    assert clinic_res["score"] == 0

@@ -391,10 +391,12 @@ async def evolve_and_select_keywords(
         from app.modules.all_platform.services import niche_bot_service
 
         if niche_bot_service.is_active():
-            logger.info("[threads_keyword] Thư viện trống (Niche Shoe Bot), nạp bộ từ khóa giày khởi điểm...")
-            add_keywords("Giày Chính Hãng", ["mua giày chính hãng ở đâu", "shop bán giày auth uy tín", "giày sneaker chính hãng"])
-            add_keywords("Giày Tập Gym & Indoor", ["giày tập gym nên mua", "tư vấn giày tập tạ squat", "giày indoor cầu lông pickleball"])
-            add_keywords("Giày Trail & Trekking", ["giày đi trail trekking", "gợi ý giày leo núi", "giày chạy bộ outdoor"])
+            logger.info("[threads_keyword] Thư viện trống (Niche Shoe Bot), nạp bộ từ khóa giày khởi điểm 5 trụ cột...")
+            add_keywords("Barefoot Shoes", ["barefoot", "giày barefoot", "barefoot shoes", "giày chân trần", "zero drop", "wide toe box", "vivobarefoot", "vibram"])
+            add_keywords("Bàn Chân Bẹt", ["bàn chân bẹt", "chân bẹt", "flat feet", "giày chân bẹt", "chân bè", "lót giày chỉnh hình", "sụp vòm chân"])
+            add_keywords("Bệnh Lý Bàn Chân", ["viêm cân gan chân", "đau gót chân", "gai gót chân", "đau lòng bàn chân", "vẹo ngón chân cái", "hallux valgus", "đau bàn chân", "lật cổ chân"])
+            add_keywords("Gym · Trail · Trekking", ["giày tập gym", "giày squat", "giày trail", "giày trekking", "giày leo núi", "giày chạy bộ", "giày indoor"])
+            add_keywords("Sneaker & Chỗ Mua Giày", ["sneaker", "giày sneaker", "mua giày ở đâu", "shop giày uy tín", "giày chính hãng", "check legit giày"])
         else:
             logger.info("[threads_keyword] Thư viện từ khóa trống, nạp bộ từ khóa khởi điểm...")
             add_keywords("Website", ["làm web", "thiết kế web", "thiết kế website", "landing page", "wordpress", "shopify", "ui ux"])
