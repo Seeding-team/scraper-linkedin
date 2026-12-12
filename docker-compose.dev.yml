@@ -42,7 +42,7 @@ services:
       TZ: Asia/Ho_Chi_Minh
       CRM_INSTANCE: markee
       CRM_PUBLIC_URL: https://dev.seeding.markeeai.com
-      ALLOWED_LOGIN_EMAILS: "ngminhhoang0934@gmail.com"
+      ALLOWED_LOGIN_EMAILS: "ngminhhoang0934@gmail.com,lenhuquynh18432@gmail.com"
       DISABLE_PUBLIC_REGISTER: "1"
       DISABLE_THREADS_DEFAULT_KEYWORD_SEED: "1"
       NICHE_BOT_PROFILE: "shoes_authentic"
@@ -50,7 +50,7 @@ services:
       DISABLE_SCHEDULER: "1"
       DISABLE_ALL_PLATFORM_CRAWL_24H: "0"
       ENABLE_PUBLIC_4G_24H_STANDALONE: "1"
-      PUBLIC_CRAWL_PROXIES: "http://clarabreiten180:Markeeai%40123%21@103.216.74.218:4554"
+      PUBLIC_CRAWL_PROXIES: "http://stanford8630:Markeeai%40123%21@103.216.74.218:4434,http://clarabreiten180:Markeeai%40123%21@103.216.74.218:4554"
       DISABLE_TELEGRAM_LISTENERS: "1"
       DISABLE_WHATSAPP_BRIDGES: "0"
       DISABLE_ZALO_FORWARD_ENGINE: "1"

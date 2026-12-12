@@ -88,3 +88,41 @@ def test_allowlist_blocks_non_owner_register_login_reset_and_jwt(monkeypatch):
     with patch.object(auth_deps, "get_user_by_id", return_value=owner_user):
         resolved = auth_deps.get_current_user(_dummy_request(), authorization=f"Bearer {owner_token}")
         assert resolved["email"] == "ngminhhoang0934@gmail.com"
+
+
+def test_multi_email_allowlist_and_dual_4g_proxies(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "allowed_login_emails",
+        ("ngminhhoang0934@gmail.com", "lenhuquynh18432@gmail.com"),
+    )
+    monkeypatch.setattr(settings, "disable_public_register", True)
+
+    assert settings.is_email_allowed("ngminhhoang0934@gmail.com") is True
+    assert settings.is_email_allowed("lenhuquynh18432@gmail.com") is True
+    assert settings.is_email_allowed("LeNhuQuynh18432@gmail.com") is True
+    assert settings.is_email_allowed("stranger@example.com") is False
+
+    # Second allowlisted user JWT passes cleanly
+    quynh_token = auth_service.create_access_token("u-quynh", "lenhuquynh18432@gmail.com", "admin")
+    quynh_user = {"id": "u-quynh", "email": "lenhuquynh18432@gmail.com", "role": "admin", "is_active": True}
+    with patch.object(auth_deps, "get_user_by_id", return_value=quynh_user):
+        resolved = auth_deps.get_current_user(_dummy_request(), authorization=f"Bearer {quynh_token}")
+        assert resolved["email"] == "lenhuquynh18432@gmail.com"
+
+    # Third stranger email stays blocked across all entrypoints
+    with pytest.raises(ValueError, match="tắt"):
+        auth_service.register_user("stranger@example.com", "Pass12345!", "Stranger")
+    with pytest.raises(ValueError, match="quyền sử dụng"):
+        auth_service.login_user("stranger@example.com", "Pass12345!")
+    with pytest.raises(ValueError, match="quyền sử dụng"):
+        auth_service.reset_password_without_old("stranger@example.com", "NewPass123!")
+
+    # Both 4G proxies normalize identically from raw or URL-encoded format
+    p4434_raw = "http://stanford8630:Markeeai@123!@103.216.74.218:4434"
+    p4554_raw = "http://clarabreiten180:Markeeai@123!@103.216.74.218:4554"
+    normalized = normalize_proxy_list([p4434_raw, p4554_raw])
+    assert normalized == [
+        "http://stanford8630:Markeeai%40123%21@103.216.74.218:4434",
+        "http://clarabreiten180:Markeeai%40123%21@103.216.74.218:4554",
+    ]
