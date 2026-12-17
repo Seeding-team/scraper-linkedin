@@ -92,7 +92,8 @@ def sync_scope_items(payload: ScopeSyncRequest, user: dict[str, Any]) -> dict[st
     if len(payload.items) > MAX_ITEMS:
         raise ValueError(f"Toi da {MAX_ITEMS} hang muc PVCC moi lan dong bo.")
     if payload.lead_id:
-        get_lead(payload.lead_id, user)  # chi nguoi xem duoc Lead moi duoc ghi PVCC vao Lead do
+        if get_lead(payload.lead_id, user).get("_view_only_by_calls"):  # chi nguoi xem duoc Lead moi duoc ghi PVCC vao Lead do
+            raise PermissionError("Bạn chỉ được xem lịch sử cuộc gọi của Lead này - không có quyền ghi phạm vi công việc.")
     supabase = get_supabase_client()
     instance = settings.crm_instance
     target_col, target_id = ("lead_id", payload.lead_id) if payload.lead_id else ("deal_id", payload.deal_id)

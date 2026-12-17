@@ -340,8 +340,17 @@ def get_lead(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
             deal_rows = deal_res.data or []
             lead["_converted_deal"] = deal_rows[0] if deal_rows else None
         if not can_view_lead(user, lead):
+            # Call Center: nhan vien tung ghi cuoc goi van xem duoc (READ-ONLY) sau khi lead da ban giao.
+            # Chi tra DB khi that su bi tu choi, va chi cho MOT lead (khong nam trong vong lap danh sach).
+            from app.modules.all_platform.services.crm_call_center_service import viewer_has_called
+
+            if viewer_has_called(lead_id, str((user or {}).get("id") or "")):
+                lead["_called_by_user"] = True
+                lead["_view_only_by_calls"] = True
+        if not can_view_lead(user, lead):
             raise PermissionError("Khong co quyen xem lead nay.")
     lead.pop("_converted_deal", None)
+    lead.pop("_called_by_user", None)
     lead["can_write"] = can_write_lead(user, lead)
     return lead
 
@@ -730,6 +739,8 @@ def copy_lead_to_instance(lead_id: str, target_instance: str, user: dict[str, An
     if target_instance not in valid_targets:
         raise ValueError(f"Workspace \"{target_instance}\" khong hop le.")
     current = get_lead(lead_id, user)
+    if current.get("_view_only_by_calls"):
+        raise PermissionError("Bạn chỉ được xem lịch sử cuộc gọi của Lead này - không có quyền sao chép.")
     if current.get("status") == "sql" or current.get("converted_customer_id"):
         raise ValueError(
             "Lead đã ở giai đoạn SQL (đã qualify) hoặc đã chuyển đổi thành Khách hàng - không thể sao chép sang workspace khác."

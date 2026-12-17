@@ -11,7 +11,7 @@
  * Bo cuc theo muc uu tien: phan quan trong tren fold, phan chi tiet (thong tin Lead, timeline) co the thu gon. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, FileText, FileCheck, Building2, User, Target } from 'lucide-react';
+import { Briefcase, FileText, FileCheck, Building2, User, Target, Lock } from 'lucide-react';
 import { API_BASE_URL, API_KEY } from '@/lib/env';
 import { ProgressRightDrawer } from '../progress/ProgressRightDrawer';
 import { ProgressDealDrawer } from '../progress/ProgressDealDrawer';
@@ -23,6 +23,7 @@ import { DEAL_STAGE_META } from '../../constants/crmConfig';
 import { INTEREST_LEVEL_OPTIONS, interestLevelFromScore } from '../../utils/leadQualificationRules';
 import { getSourceLabel } from '../DealFormFields';
 import { LeadQuoteWorkspaceHost } from './LeadQuoteWorkspaceHost';
+import { CallCenterCard, type CallCenterBlock } from './CallCenterCard';
 import type { DealDrawerExtra } from '../progress/ProgressDealDrawer';
 // progress.css chi duoc nap boi trang Tien do -> nap o day de ProgressRightDrawer + cac drawer con co kieu dang tren trang Leads.
 import '../progress/progress.css';
@@ -89,6 +90,9 @@ type Overview = {
   quotes: QuoteCard[];
   contracts: ContractCard[];
   timeline: Array<{ at: string; kind: string; title: string; actor: string | null; detail: string | null; ref?: string | null }>;
+  /** Call Center (Task 1): trang thai + cuoc goi + quyen. restricted = chi xem nho "tung goi" (READ-ONLY). */
+  callCenter?: CallCenterBlock;
+  restricted?: boolean;
 };
 
 type Frame =
@@ -305,7 +309,7 @@ export function Lead360Drawer({
       <div className="crm-l360">
         {loading && !data ? <div className="crm-l360-state">Đang tải tổng quan…</div> : null}
         {error ? <div className="crm-l360-state crm-l360-state--error">{error} <button type="button" onClick={() => void load()}>Thử lại</button></div> : null}
-        {data ? <Lead360Body data={data} onVerify={() => onOpenVerify(leadId)} onEdit={() => onOpenEdit(leadId)} push={push} dealItem={dealItem} quoteItem={quoteItem} onOpenWorkspace={setWorkspaceQuoteId} /> : null}
+        {data ? <Lead360Body data={data} onVerify={() => onOpenVerify(leadId)} onEdit={() => onOpenEdit(leadId)} push={push} dealItem={dealItem} quoteItem={quoteItem} onOpenWorkspace={setWorkspaceQuoteId} onChanged={() => void load()} /> : null}
       </div>
     );
   }
@@ -338,7 +342,7 @@ export function Lead360Drawer({
 }
 
 function Lead360Body({
-  data, onVerify, onEdit, push, dealItem, quoteItem, onOpenWorkspace,
+  data, onVerify, onEdit, push, dealItem, quoteItem, onOpenWorkspace, onChanged,
 }: {
   data: Overview;
   onVerify: () => void;
@@ -347,9 +351,14 @@ function Lead360Body({
   dealItem: ProgressDealItem | null;
   quoteItem: (q: QuoteCard) => ProgressQuoteItem;
   onOpenWorkspace: (quoteId: string) => void;
+  onChanged: () => void;
 }) {
   const { lead, customer, contact, otherContacts, deal, sale, presale, owner, handover, currentTask, steps, quotes, contracts, timeline } = data;
   const [showAllTimeline, setShowAllTimeline] = useState(false);
+  // Chi xem nho "tung ghi cuoc goi" -> khoa moi nut sua, KEM ly do (khong an trong).
+  const cc = data.callCenter;
+  const readOnly = !!(cc?.available && cc.permissions?.viewOnly);
+  const lockReason = readOnly ? (cc?.permissions?.viewOnlyReason || 'Bạn chỉ được xem Lead này.') : '';
   const [expandedQuotes, setExpandedQuotes] = useState<Set<string>>(new Set());
   const [quoteSortOrder, setQuoteSortOrder] = useState<'desc' | 'asc'>('desc');
   const toggleQuote = (id: string) => setExpandedQuotes(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -437,12 +446,18 @@ function Lead360Body({
           <div><span>Team / Owner</span><b>{owner.name || '—'}</b>{owner.team ? <small>{owner.team}</small> : null}</div>
         </div>
         <div className="crm-l360-head-cta">
-          <button type="button" className="crm-l360-btn-verify" onClick={onVerify}>Xác minh / Chi tiết Lead</button>
+          <button type="button" className="crm-l360-btn-verify" onClick={onVerify} disabled={readOnly} title={readOnly ? lockReason : undefined} data-testid="btn-verify">Xác minh / Chi tiết Lead</button>
+          {readOnly ? <span className="crm-l360-lockreason" data-testid="lock-reason"><Lock size={12} aria-hidden="true" /> {lockReason}</span> : null}
           {customer ? (
             <button type="button" className="crm-l360-btn-customer" onClick={() => push({ type: 'customer', customerId: customer.id, label: customer.name || 'Khách hàng' })}>Mở hồ sơ khách hàng ↗</button>
           ) : null}
         </div>
       </section>
+
+      {/* 1b) Call Center - trang thai, cuoc goi, nhan tin, hen lai, ban giao (cung 1 sidebar Lead 360) */}
+      {cc?.available ? (
+        <CallCenterCard key={lead.id} leadId={lead.id} phone={contact?.phone || lead.phone} cc={cc} handoverHistory={handover.history} onVerify={onVerify} onChanged={onChanged} />
+      ) : null}
 
       {/* 2) VIEC HIEN TAI - noi bat nhat: dang o buoc nao -> ai giu -> han -> tre khong -> viec tiep theo */}
       <section className={`crm-l360-card crm-l360-task${dueTxt?.tone === 'late' ? ' is-late' : ''}`}>
@@ -457,7 +472,8 @@ function Lead360Body({
         </ol>
         {deal && !quotes.length ? (
           <div className="crm-l360-actions">
-            <button type="button" className="crm-l360-btn crm-l360-btn--primary crm-l360-create-quote" onClick={() => onOpenWorkspace('new')}>+ Tạo yêu cầu báo giá</button>
+            <button type="button" className="crm-l360-btn crm-l360-btn--primary crm-l360-create-quote" onClick={() => onOpenWorkspace('new')} disabled={readOnly} title={readOnly ? lockReason : undefined} data-testid="btn-create-quote">+ Tạo yêu cầu báo giá</button>
+            {readOnly ? <span className="crm-l360-lockreason"><Lock size={12} aria-hidden="true" /> {lockReason}</span> : null}
           </div>
         ) : null}
       </section>
@@ -543,7 +559,8 @@ function Lead360Body({
                   </div>
                   <div className="crm-l360-actions">
                     <button type="button" className="crm-l360-btn crm-l360-btn--primary crm-l360-open-deal" onClick={() => push({ type: 'deal', item: dealItem, label: `Cơ hội ${deal.companyName || deal.name || ''}`.trim() })}>Xem chi tiết cơ hội</button>
-                    <button type="button" className="crm-l360-btn" onClick={onVerify}>Sửa cơ hội</button>
+                    <button type="button" className="crm-l360-btn" onClick={onVerify} disabled={readOnly} title={readOnly ? lockReason : undefined}>Sửa cơ hội</button>
+                    {readOnly ? <span className="crm-l360-lockreason"><Lock size={12} aria-hidden="true" /> {lockReason}</span> : null}
                   </div>
                 </div>
               ) : null}
@@ -704,7 +721,8 @@ function Lead360Body({
       <details className="crm-l360-card crm-l360-details" open>
         <summary className="crm-l360-info-head">
           <span className="crm-l360-info-title">Thông tin Lead / Khách hàng</span>
-          <button type="button" className="crm-l360-btn crm-l360-info-edit" onClick={e => { e.preventDefault(); e.stopPropagation(); onEdit(); }}>Sửa thông tin Lead</button>
+          <button type="button" className="crm-l360-btn crm-l360-info-edit" disabled={readOnly} title={readOnly ? lockReason : undefined} data-testid="btn-edit-lead" onClick={e => { e.preventDefault(); e.stopPropagation(); if (!readOnly) onEdit(); }}>Sửa thông tin Lead</button>
+          {readOnly ? <span className="crm-l360-lockreason"><Lock size={12} aria-hidden="true" /> {lockReason}</span> : null}
         </summary>
         <div className="crm-l360-group-box">
           <div className="crm-l360-group-hdr crm-l360-group-hdr--company">

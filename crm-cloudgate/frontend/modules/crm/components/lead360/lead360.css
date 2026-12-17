@@ -734,3 +734,60 @@
 .crm-l360-task { border-left-color: #2563eb; }
 .crm-l360-task.is-late { border-left-color: #dc2626; }
 .crm-l360-hand-hist { display: block; font-size: 12px; line-height: 1.5; color: #475569; font-weight: 500; }
+
+/* ── Call Center (Task 1) ─────────────────────────────────────────────────────────────── */
+.crm-cc { display: flex; flex-direction: column; gap: 8px; border-left: 3px solid #c2185b; }
+.crm-cc-head h3 { margin: 0; font-size: 14px; color: #0f172a; }
+.crm-cc-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.crm-cc-source { margin: 4px 0 0; font-size: 12px; color: #64748b; }
+.crm-cc-meta { font-size: 12px; color: #64748b; }
+.crm-cc-meta--next b { color: #0f172a; }
+.crm-cc-chip { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #e2e8f0; color: #334155; }
+.crm-cc-chip--new { background: #e0f2fe; color: #0369a1; }
+.crm-cc-chip--info { background: #ede9fe; color: #6d28d9; }
+.crm-cc-chip--hot { background: #fee2e2; color: #b91c1c; }
+.crm-cc-chip--warm { background: #ffedd5; color: #c2410c; }
+.crm-cc-chip--cold { background: #dbeafe; color: #1d4ed8; }
+.crm-cc-chip--won { background: #dcfce7; color: #15803d; }
+.crm-cc-chip--bad { background: #fee2e2; color: #991b1b; }
+.crm-cc-chip--muted { background: #f1f5f9; color: #475569; }
+.crm-cc-banner { margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
+.crm-cc-banner--lock { background: #f1f5f9; color: #334155; }
+.crm-cc-banner--dnc { background: #fef2f2; color: #991b1b; }
+.crm-cc-banner--ok { background: #f0fdf4; color: #166534; }
+.crm-cc-banner--err { background: #fef2f2; color: #b91c1c; }
+.crm-cc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.crm-cc-actions .crm-l360-btn:disabled { opacity: .55; cursor: not-allowed; }
+.crm-cc-lock { margin: 0; font-size: 12px; color: #475569; }
+.crm-cc-link { margin-left: 8px; background: none; border: 0; padding: 0; color: #c2185b; font-weight: 700; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.crm-cc-form { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; background: #f8fafc; display: flex; flex-direction: column; gap: 8px; }
+.crm-cc-form-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.crm-cc-tel { font-size: 12px; font-weight: 700; color: #c2185b; text-decoration: underline; }
+.crm-cc-hint { margin: 0; font-size: 11.5px; color: #64748b; }
+.crm-cc-row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; align-items: start; }
+.crm-cc-dt { position: relative; display: block; }
+.crm-cc-dt-show { width: 100%; cursor: pointer; padding-right: 30px; background: #fff; }
+.crm-cc-dt-ico { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: #64748b; pointer-events: none; }
+.crm-cc-dt-native { position: absolute; left: 0; bottom: 0; width: 100%; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+.crm-cc-banner svg, .crm-cc-lock svg, .crm-cc-meta svg, .crm-cc-hint svg, .crm-l360-lockreason svg { display: inline-block; vertical-align: -2px; margin-right: 4px; flex: none; }
+.crm-l360-btn svg { flex: none; }
+.crm-cc-actions .crm-l360-btn { display: inline-flex; align-items: center; gap: 5px; }
+/* Link quay lai tren form Xac minh Lead mo tu Lead 360: chu do (yeu cau UX) */
+.crm-drawer-backlink--red { color: #dc2626; }
+.crm-cc-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #475569; }
+.crm-cc-field span { font-weight: 600; }
+.crm-cc-field input, .crm-cc-field select, .crm-cc-field textarea { border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 8px; font-size: 13px; background: #fff; color: #0f172a; font-family: inherit; }
+.crm-cc-discovery { border: 1px dashed #cbd5e1; border-radius: 8px; padding: 8px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.crm-cc-discovery legend { font-size: 12px; font-weight: 700; color: #475569; padding: 0 4px; }
+.crm-cc-form-actions { display: flex; gap: 8px; }
+.crm-cc-discovery-view { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; font-size: 12.5px; }
+.crm-cc-discovery-view dt { color: #64748b; font-size: 11px; }
+.crm-cc-discovery-view dd { margin: 0; color: #0f172a; font-weight: 600; }
+.crm-cc-sec { border-top: 1px solid #eef2f7; padding-top: 6px; }
+.crm-cc-sec > summary { cursor: pointer; font-size: 12.5px; font-weight: 700; color: #334155; }
+.crm-cc-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.crm-cc-row-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
+.crm-cc-note { margin: 2px 0 0; font-size: 12.5px; color: #0f172a; white-space: pre-wrap; }
+.crm-cc-empty { margin: 6px 0 0; font-size: 12.5px; color: #94a3b8; }
+.crm-l360-lockreason { display: block; margin-top: 6px; font-size: 12px; color: #475569; }
+.crm-l360-btn-verify:disabled, .crm-l360-btn:disabled { opacity: .55; cursor: not-allowed; }
