@@ -99,6 +99,7 @@ type ApiLeadRow = {
   handover_links?: Array<{ url: string; title?: string }> | null;
   deal_out?: boolean | null;
   lead_name?: string | null;
+  lead_code?: string | null;
   company_name?: string | null;
   tax_code?: string | null;
   position?: string | null;
@@ -157,6 +158,7 @@ export function mapLead(row: ApiLeadRow): CrmLeadRow {
     handoverLinks: Array.isArray(row.handover_links) ? row.handover_links : [],
     dealOut: Boolean(row.deal_out),
     leadName: row.lead_name || 'Lead chưa tên',
+    leadCode: row.lead_code || '',
     companyName: row.company_name || '',
     taxCode: row.tax_code || '',
     position: row.position || '',
@@ -1220,7 +1222,7 @@ export function LeadsDirectory() {
                 value={searchInput}
                 onChange={event => setSearchInput(event.target.value)}
                 className="crm-input"
-                placeholder="Tìm tên, công ty, SĐT, email, mã KH, mã LH..."
+                placeholder="Tìm tên, công ty, SĐT, email, mã KH, mã Lead..."
                 autoComplete="off"
               />
             </div>
@@ -1408,6 +1410,7 @@ export function LeadsDirectory() {
                                 >
                                   {lead.leadName}
                                 </button>
+                                {lead.leadCode ? <div className="crm-sub-text" title="Mã Lead"><span className="font-mono">{lead.leadCode}</span></div> : null}
                                 <div className="crm-sub-text" title={lead.companyName || 'Chưa có công ty'}>
                                   <Building2 size={12} className="shrink-0 text-gray-400" />
                                   <span className="truncate">{lead.companyName || 'Chưa có công ty'}</span>
@@ -1623,6 +1626,7 @@ export function LeadsDirectory() {
                       <button type="button" className="crm-customer-name-link crm-lead-name-btn" title={lead.leadName} onClick={event => { event.stopPropagation(); openOverview(lead); }}>
                         {lead.leadName}
                       </button>
+                      {lead.leadCode ? <div className="crm-sub-text font-mono" title="Mã Lead">{lead.leadCode}</div> : null}
                       <div className="crm-customer-company" title={lead.companyName || 'Chưa có công ty'}>
                         {lead.companyName || 'Chưa có công ty'}
                       </div>

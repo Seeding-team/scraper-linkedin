@@ -346,8 +346,76 @@ def _quote_card(q: dict[str, Any], user: dict[str, Any], nm, derive_phase, sla_f
     }
 
 
+# ── Call Center (Task 1): cuoc goi + ghi chu tien trinh deal -> timeline ────────────────────────
+def _cc_calls(lead_id: str) -> list[dict[str, Any]]:
+    try:
+        return _select_all("crm_lead_calls", "id, call_no, result, note, callback_at, caller_id, called_at", lead_id=lead_id, instance=settings.crm_instance)
+    except Exception:  # noqa: BLE001 - migration 206 chua ap: Lead 360 van chay nhu cu
+        return []
+
+
+def _deal_logs(deal_id: str | None, inst: str) -> list[dict[str, Any]]:
+    """Nhat ky tien trinh cua Sale tren Deal (customer_lead_activity_log; customer_id = id cua deal)."""
+    if not deal_id:
+        return []
+    try:
+        return _select_all("customer_lead_activity_log", "action, from_stage, to_stage, field, old_value, new_value, actor_id, note, created_at", customer_id=deal_id, instance=inst)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _cc_timeline(lead_logs: list[dict[str, Any]], calls: list[dict[str, Any]], deal_logs: list[dict[str, Any]], nm) -> list[dict[str, Any]]:
+    from app.modules.all_platform.services.crm_call_center_service import CC_STATUS_LABELS
+
+    out: list[dict[str, Any]] = []
+    for c in calls:
+        label = CC_STATUS_LABELS.get(c.get("result") or "", c.get("result") or "")
+        detail = c.get("note") or None
+        if c.get("callback_at"):
+            detail = f"{detail + ' · ' if detail else ''}Hẹn gọi lại: {c['callback_at']}"
+        out.append({"at": c.get("called_at"), "kind": "call", "title": f"Gọi lần {c.get('call_no')}: {label}", "actor": nm(c.get("caller_id")), "detail": detail})
+    for log in lead_logs:
+        action = log.get("action")
+        meta = log.get("metadata") or {}
+        if action == "cc_message":
+            ch = {"zalo": "Zalo", "sms": "SMS", "email": "Email"}.get(meta.get("channel"), meta.get("channel") or "")
+            out.append({"at": log.get("created_at"), "kind": "message", "title": f"Nhắn tin {ch} ({'thử, chưa gửi thật' if meta.get('status') == 'dry_run' else meta.get('status') or ''})",
+                        "actor": nm(log.get("actor_id")), "detail": log.get("note")})
+        elif action == "cc_call_edited_after_lock":
+            out.append({"at": log.get("created_at"), "kind": "call", "title": log.get("note") or "Sửa cuộc gọi sau khi khóa", "actor": nm(log.get("actor_id")), "detail": None})
+        elif action == "cc_marked_wrong_number":
+            out.append({"at": log.get("created_at"), "kind": "call", "title": "Đánh dấu Sai số / Không đăng ký (không gọi)", "actor": nm(log.get("actor_id")), "detail": log.get("note")})
+        elif action == "cc_dnc_cleared":
+            out.append({"at": log.get("created_at"), "kind": "call", "title": 'Gỡ cờ "Không liên hệ lại"', "actor": nm(log.get("actor_id")), "detail": log.get("note")})
+    for log in deal_logs:
+        action = log.get("action")
+        if action == "stage_change":
+            title, detail = "Cơ hội: đổi giai đoạn", f"{log.get('from_stage') or '—'} → {log.get('to_stage') or '—'}" + (f" · {log['note']}" if log.get("note") else "")
+        elif action == "note_added":
+            title, detail = "Ghi chú tiến trình của Sale", log.get("note")
+        elif action == "created":
+            continue  # da co "Cơ hội được tạo"
+        else:
+            title = f"Cơ hội: {action}"
+            detail = log.get("note") or (f"{log.get('field')}: {log.get('old_value') or '—'} → {log.get('new_value') or '—'}" if log.get("field") else None)
+        out.append({"at": log.get("created_at"), "kind": "deal", "title": title, "actor": nm(log.get("actor_id")), "detail": detail})
+    return out
+
+
+def _cc_block(lead: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.modules.all_platform.services.crm_call_center_service import build_overview_block
+
+        return build_overview_block(lead, user)
+    except Exception:  # noqa: BLE001 - Call Center loi khong duoc lam hong ca man Lead 360
+        logger.warning("lead overview: khong dung duoc khoi Call Center", exc_info=True)
+        return {"available": False}
+
+
 def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
     lead = get_lead(lead_id, user)  # kiem tra quyen + 404
+    # Call Center: nguoi chi xem duoc nho "tung ghi cuoc goi" -> READ-ONLY: khong tra bao gia/hop dong/ngan sach/tai lieu ban giao.
+    restricted = bool(lead.get("_view_only_by_calls"))
     inst = settings.crm_instance
 
     customer = None
@@ -385,7 +453,7 @@ def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
 
     quotes_all: list[dict[str, Any]] = []
     contracts: list[dict[str, Any]] = []
-    if deal:
+    if deal and not restricted:
         quotes_all = [
             q for q in _select_all(
                 "quotes",
@@ -412,7 +480,9 @@ def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
         ids.add(c.get("owner_id"))
 
     # ── nhat ky that -> timeline + moc thoi gian tung buoc ─────────────────────
-    lead_logs = _select_all("crm_lead_activity_log", "action, from_status, to_status, actor_id, note, created_at", lead_id=lead_id)
+    lead_logs = _select_all("crm_lead_activity_log", "action, from_status, to_status, actor_id, note, metadata, created_at", lead_id=lead_id)
+    cc_calls = _cc_calls(lead_id)  # Call Center: cuoc goi that (crm_lead_calls)
+    deal_logs = _deal_logs(None if restricted else (deal or {}).get("id"), inst)  # ghi chu tien trinh deal cua Sale (customer_lead_activity_log)
     quote_ids = [q["id"] for q in quotes_all]
     supabase = get_supabase_client()
     quote_logs = (
@@ -424,8 +494,10 @@ def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
         execute_supabase_query(lambda: supabase.table("contract_activity_log").select("contract_id, action, changes, actor_id, created_at").in_("contract_id", contract_ids).execute()).data or []
         if contract_ids else []
     )
-    for log in (*lead_logs, *quote_logs, *contract_logs):
+    for log in (*lead_logs, *quote_logs, *contract_logs, *deal_logs):
         ids.add(log.get("actor_id"))
+    for call in cc_calls:
+        ids.add(call.get("caller_id"))
     names = _user_names({i for i in ids if i})
     nm = lambda i: names.get(i) if i else None  # noqa: E731
 
@@ -499,6 +571,7 @@ def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
                  f"Hợp đồng: {action.split(':', 1)[1]}" if action.startswith("status_changed:") else None)
         if title:
             timeline.append({"at": log["created_at"], "kind": "contract", "title": title, "actor": nm(log.get("actor_id")), "detail": None, "ref": contract_no.get(log["contract_id"])})
+    timeline.extend(_cc_timeline(lead_logs, cc_calls, deal_logs, nm))
     timeline = [t for t in timeline if t.get("at")]
     timeline.sort(key=lambda t: str(t["at"]), reverse=True)
     timeline = timeline[:_TIMELINE_LIMIT]
@@ -670,7 +743,7 @@ def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
                      "position": contact.get("position_label_snapshot") or contact.get("position")} if contact else None),
         "otherContacts": other_contacts[:10],
         "deal": ({"id": deal["id"], "name": deal.get("customer_name"), "companyName": deal.get("company_name"), "stage": deal.get("deal_stage"),
-                  "estimatedBudget": deal.get("estimated_budget"), "stageEnteredAt": deal.get("stage_entered_at"), "followUpDate": deal.get("follow_up_date"),
+                  "estimatedBudget": None if restricted else deal.get("estimated_budget"), "stageEnteredAt": deal.get("stage_entered_at"), "followUpDate": deal.get("follow_up_date"),
                   "createdAt": deal.get("created_at"), "nextStep": deal.get("next_step"), "nextStepDue": _due_info(deal.get("follow_up_date")),
                   "servicePackage": deal.get("service_package"),
                   "customerId": (customer or {}).get("id"), "projectId": deal.get("project_id"), "quoteId": (primary or {}).get("id"),
@@ -686,7 +759,7 @@ def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
             "nextStep": lead.get("next_step") or (deal or {}).get("next_step"), "followUp": _due_info(follow_src), "followUpAt": follow_src,
             # Tai lieu ban giao = link Doc/Sheet duoc dan LUC ASSIGN/BAN GIAO (crm_leads.handover_links, GD3).
             # TUYET DOI khong lay file/link hop dong hay bao gia lam du lieu thay the.
-            "documents": [{"title": l.get("title") or l.get("url"), "url": l["url"]} for l in (lead.get("handover_links") or []) if isinstance(l, dict) and l.get("url")],
+            "documents": [{"title": l.get("title") or l.get("url"), "url": l["url"]} for l in ([] if restricted else (lead.get("handover_links") or [])) if isinstance(l, dict) and l.get("url")],
             "history": _handover_history(lead_id),
         },
         "currentTask": current,
@@ -701,4 +774,6 @@ def get_lead_overview(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
             for c in contracts
         ],
         "timeline": timeline,
+        "restricted": restricted,
+        "callCenter": _cc_block(lead, user),
     }

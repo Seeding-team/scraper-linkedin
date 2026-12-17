@@ -1316,7 +1316,7 @@ export function LeadDetailDrawer({
           {embedded ? null : (
           <div className="crm-verify-header-text">
             {onBack ? (
-              <button type="button" className="crm-drawer-backlink" onClick={onBack}>← {parentLabel || 'Quay lại'} / Xác minh Lead</button>
+              <button type="button" className="crm-drawer-backlink crm-drawer-backlink--red" onClick={onBack}>← {parentLabel || 'Quay lại'} / Xác minh Lead</button>
             ) : null}
             <h2>
               Xác minh Lead
