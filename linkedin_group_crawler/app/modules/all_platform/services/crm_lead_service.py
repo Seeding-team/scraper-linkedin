@@ -246,7 +246,7 @@ def list_leads(
     page_size: int = 50,
 ) -> dict[str, Any]:
     supabase = get_supabase_client()
-    query = supabase.table("crm_leads").select(LEAD_COLUMNS).eq("instance", settings.crm_instance)
+    query = supabase.table("crm_leads").select(_lead_select_columns()).eq("instance", settings.crm_instance)
     if search:
         # Ngoai ten/cong ty/SDT/email: tim ca theo MA KH (crm_customers.customer_code) va MA LIEN HE
         # (crm_contacts.contact_code) - partial, o backend (lead -> khach/lien he da convert).
@@ -254,7 +254,13 @@ def list_leads(
             f"lead_name.ilike.%{search}%", f"company_name.ilike.%{search}%",
             f"phone.ilike.%{search}%", f"email.ilike.%{search}%",
         ]
-        if _lead_code_column_exists():
+        # Ma Lead rieng (lead_code, LD0152): ilike theo ma; go tat "152"/"LD152" -> khop dung LD0152.
+        if _lead_code_v2_exists():
+            or_parts.append(f"lead_code.ilike.%{search}%")
+            short_code = _expand_short_lead_code(search)
+            if short_code:
+                or_parts.append(f"lead_code.eq.{short_code}")
+        if _lead_code_column_exists():  # ma lien he cu (LHxxxxxx) van tim duoc
             or_parts.append(f"contact_code.ilike.%{search}%")
         for table, code_col, lead_col in (
             ("crm_customers", "customer_code", "converted_customer_id"),
@@ -262,7 +268,7 @@ def list_leads(
         ):
             try:
                 code_rows = execute_supabase_query(
-                    lambda t=table, c=code_col: supabase.table(t).select("id").eq("instance", settings.crm_instance).ilike(c, f"%{search}%").limit(200).execute()
+                    lambda t=table, c=code_col, q=search: supabase.table(t).select("id").eq("instance", settings.crm_instance).ilike(c, f"%{q}%").limit(200).execute()
                 ).data or []
             except Exception:  # cot ma chua ton tai o DB nay -> bo qua nhanh tim theo ma, van tim theo ten/SDT/email
                 code_rows = []
@@ -320,7 +326,7 @@ def get_lead(lead_id: str, user: dict[str, Any]) -> dict[str, Any]:
     # khien nhanh "if not lead" ben duoi thanh dead code. Doi sang .maybe_single().
     supabase = get_supabase_client()
     res = execute_supabase_query(
-        lambda: supabase.table("crm_leads").select(LEAD_COLUMNS).eq("id", lead_id).eq("instance", settings.crm_instance).maybe_single().execute()
+        lambda: supabase.table("crm_leads").select(_lead_select_columns()).eq("id", lead_id).eq("instance", settings.crm_instance).maybe_single().execute()
     )
     lead = res.data if res else None
     if not lead:
@@ -784,6 +790,7 @@ def copy_lead_to_instance(lead_id: str, target_instance: str, user: dict[str, An
             "converted_deal_id",
             "converted_by",
             "converted_at",
+            "lead_code",  # ban sao o workspace khac nhan ma Lead RIENG (DB tu sinh)
             "contact_code",  # ban sao o workspace khac nhan ma RIENG (DB tu sinh), khong dung lai ma goc
         )
     }
@@ -832,6 +839,29 @@ def _lead_code_column_exists() -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+def _lead_code_v2_exists() -> bool:
+    """crm_leads.lead_code (migration 207/245, ma LDxxxx) da ton tai chua - chi cache khi co."""
+    if _LEAD_CODE_COLUMN.get("v2"):
+        return True
+    try:
+        get_supabase_client().table("crm_leads").select("lead_code").limit(1).execute()
+        _LEAD_CODE_COLUMN["v2"] = True
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _expand_short_lead_code(search: str | None) -> str | None:
+    """Go tat "152" / "LD152" / "ld0152" -> "LD0152" (dang that trong DB, lpad 4). Khac -> None."""
+    m = re.fullmatch(r"(?:LD)?0*(\d{1,9})", (search or "").strip(), flags=re.IGNORECASE)
+    return f"LD{int(m.group(1)):04d}" if m and int(m.group(1)) > 0 else None
+
+
+def _lead_select_columns() -> str:
+    """LEAD_COLUMNS + ma Lead (lead_code, LDxxxx) de UI hien thi - chi khi cot da ton tai (migration 207/245)."""
+    return f"{LEAD_COLUMNS}, lead_code" if _lead_code_v2_exists() else LEAD_COLUMNS
 
 
 def _lead_contact_code(lead_id: str) -> str | None:

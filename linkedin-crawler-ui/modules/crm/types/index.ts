@@ -425,6 +425,8 @@ export interface CrmLeadRow {
   /** Co hoi cua Lead nay da OUT (backend tinh tu deal_stage = lost). */
   dealOut?: boolean;
   leadName: string;
+  /** Ma Lead (LHxxxxxx) - backend tu sinh luc tao Lead. */
+  leadCode?: string;
   companyName?: string;
   taxCode?: string;
   position?: string;
