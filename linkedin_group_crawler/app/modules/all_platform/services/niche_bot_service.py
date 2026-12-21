@@ -209,6 +209,16 @@ _SHOE_SELLER_PHRASES: tuple[str, ...] = (
     "full box bill tag",
     "giá học sinh sinh viên",
     "sale sập sàn",
+    "order 7-15",
+    "order 7 - 15",
+    "hàng order",
+    "nhận order",
+    "sẵn size",
+    "đủ size",
+    "full size",
+    "inbox đặt hàng",
+    "ib đặt hàng",
+    "whatsapp/ call",
 )
 
 _SHOE_HARD_NOISE_PHRASES: tuple[str, ...] = (

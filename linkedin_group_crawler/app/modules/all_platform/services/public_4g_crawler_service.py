@@ -3496,7 +3496,7 @@ class PublicCrawlOrchestrator:
             if limit_groups is not None and limit_groups > 0 and not group_ids:
                 groups = groups[:limit_groups]
             if not groups:
-                if platform == "auto" and alternating_enabled:
+                if (platform == "auto" or (continuous and not group_ids)) and alternating_enabled:
                     target_platform = "threads"
                 else:
                     return {

@@ -209,3 +209,77 @@ def test_dev_shoe_mode_barefoot_flat_feet_foot_health_sneaker_and_hard_noise(
     assert clinic_res["is_competitor"] is True
     assert clinic_res["is_buyer"] is False
     assert clinic_res["score"] == 0
+
+
+def test_dev_shoe_llm_prompt_kept_when_keywords_passed_and_threads_in_all_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+    from app.modules.all_platform.services import unified_posts_service
+
+    monkeypatch.setenv("NICHE_BOT_PROFILE", "shoes_authentic")
+    monkeypatch.setattr(settings, "niche_bot_profile", "shoes_authentic")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy-key")
+    niche_bot_service.invalidate_profile_cache()
+
+    sample_profile = {**niche_bot_service.DEFAULT_SHOE_BOT_PROFILE}
+    monkeypatch.setattr(niche_bot_service, "get_profile_sync", lambda force_refresh=False: sample_profile)
+
+    captured: dict = {}
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"score": 88, "is_competitor": false, "is_buyer": true, "reason": "Khách hỏi mua giày chạy bộ", "need_category": "running_outdoor"}'
+                        }
+                    }
+                ]
+            }
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            captured["url"] = url
+            captured["system"] = json["messages"][0]["content"]
+            return _FakeResp()
+
+    monkeypatch.setattr(lead_score_service.httpx, "AsyncClient", _FakeAsyncClient)
+
+    res = asyncio.run(
+        lead_score_service.score_text_for_lead(
+            "Em muốn mua giày chạy bộ và trekking, mọi người tư vấn giúp",
+            keywords=["giày chạy bộ", "giày trekking"],
+        )
+    )
+    assert res is not None
+    assert res["score"] == 88
+    assert res["is_buyer"] is True
+    assert "lập trình" not in captured["system"].lower()
+    assert "website" not in captured["system"].lower()
+    assert "giày" in captured["system"].lower()
+
+    # Seller ad with "Order 7-15 ngày" is caught cleanly by fast rule
+    order_res = niche_bot_service.score_shoe_post_offline(
+        "Order 7-15 ngày Giày sneaker trắng nữ hoạ tiết dễ thương Size: 35-40"
+    )
+    assert order_res["score"] == 0
+    assert order_res["is_competitor"] is True
+    assert order_res["is_buyer"] is False
+
+    # All-platform feed on Dev must include threads_posts
+    assert "threads_posts" in unified_posts_service._tables_for_platform("all")
+    assert "threads_posts" in unified_posts_service._tables_for_platform("")

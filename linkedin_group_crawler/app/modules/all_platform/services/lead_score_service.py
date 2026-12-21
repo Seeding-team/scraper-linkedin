@@ -127,12 +127,24 @@ async def score_text_for_lead(content: str, *, keywords: Optional[list[str]] = N
     )
     if clean_kws:
         kw_str = ", ".join(clean_kws[:20])
-        system_prompt = (
-            f"{_SYSTEM_PROMPT}\n\n"
-            f"LƯU Ý ĐẶC BIỆT KHI CÀO THEO TỪ KHOÁ [{kw_str}]:\n"
-            f"- CHỈ ĐƯỢC CHẤM ĐIỂM CAO (70-100) nếu người viết là KHÁCH HÀNG (BUYER) ĐANG CẦN TÌM/CẦN THUÊ liên quan đến [{kw_str}].\n"
-            f"- TUYỆT ĐỐI CẤM: Nếu bài viết là ĐỐI THỦ/AGENCY/FREELANCER CHÀO MỜI DỊCH VỤ, NHẬN LÀM [{kw_str}] (vd: 'HCM em nhận thiết kế Website...', 'Bên em chuyên thiết kế website...'), BẮT BUỘC CHO score = 0, is_competitor = true, is_buyer = false!"
-        )
+        if niche_mode:
+            system_prompt = (
+                f"{system_prompt}\n\n"
+                f"LƯU Ý ĐẶC BIỆT KHI CÀO THEO TỪ KHOÁ GIÀY/BÀN CHÂN [{kw_str}]:\n"
+                f"- CHỈ ĐƯỢC CHẤM ĐIỂM CAO (70-100) nếu người viết là KHÁCH HÀNG (BUYER) đang hỏi mua, "
+                f"xin gợi ý/review chọn giày, tìm shop giày uy tín, hoặc chia sẻ vấn đề bàn chân bẹt / đau bàn chân "
+                f"cần giải pháp liên quan đến [{kw_str}].\n"
+                f"- TUYỆT ĐỐI CẤM: Nếu bài viết là SHOP/NGƯỜI BÁN chào hàng, nhận order ('Order 7-15 ngày', 'sẵn size', "
+                f"'đủ size', 'ib đặt hàng'), pass đồ, xả kho, hoặc phòng khám/phòng tập quảng cáo liên quan đến [{kw_str}], "
+                f"BẮT BUỘC CHO score = 0, is_competitor = true, is_buyer = false!"
+            )
+        else:
+            system_prompt = (
+                f"{_SYSTEM_PROMPT}\n\n"
+                f"LƯU Ý ĐẶC BIỆT KHI CÀO THEO TỪ KHOÁ [{kw_str}]:\n"
+                f"- CHỈ ĐƯỢC CHẤM ĐIỂM CAO (70-100) nếu người viết là KHÁCH HÀNG (BUYER) ĐANG CẦN TÌM/CẦN THUÊ liên quan đến [{kw_str}].\n"
+                f"- TUYỆT ĐỐI CẤM: Nếu bài viết là ĐỐI THỦ/AGENCY/FREELANCER CHÀO MỜI DỊCH VỤ, NHẬN LÀM [{kw_str}] (vd: 'HCM em nhận thiết kế Website...', 'Bên em chuyên thiết kế website...'), BẮT BUỘC CHO score = 0, is_competitor = true, is_buyer = false!"
+            )
 
     url = f"{settings.openai_base_url}/chat/completions"
     headers = {

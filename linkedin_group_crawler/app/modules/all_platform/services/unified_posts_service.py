@@ -1013,31 +1013,27 @@ def _compute_quick_stats(
                 pass
             return _zero_stats()
 
-    # Multi-platform: query ca 2 bang song song (doc lap hoan toan voi nhau)
-    # thay vi tuan tu, giam mot nua thoi gian cho khi platform="all".
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_fb = pool.submit(_fetch_stats, table="facebook_posts", email=email)
-        f_li = pool.submit(_fetch_stats, table="linkedin_posts", email=email)
-        try:
-            fb = f_fb.result()
-        except Exception:
-            fb = _zero_stats()
-        try:
-            li = f_li.result()
-        except Exception:
-            li = _zero_stats()
+    # Multi-platform: query tat ca bang trong `tables` song song (gom ca threads_posts).
+    with ThreadPoolExecutor(max_workers=max(1, len(tables))) as pool:
+        futures = [pool.submit(_fetch_stats, table=tbl, email=email) for tbl in tables]
+        results = []
+        for fut in futures:
+            try:
+                results.append(fut.result())
+            except Exception:
+                results.append(_zero_stats())
 
-    total = fb["totalPosts"] + li["totalPosts"]
-    high = fb["highScoreCount"] + li["highScoreCount"]
-    kpi_p = fb.get("kpiProgress", 0) + li.get("kpiProgress", 0)
-    kpi_t = fb.get("kpiTarget", 0) + li.get("kpiTarget", 0)
+    total = sum(r["totalPosts"] for r in results)
+    high = sum(r["highScoreCount"] for r in results)
+    kpi_p = sum(r.get("kpiProgress", 0) for r in results)
+    kpi_t = sum(r.get("kpiTarget", 0) for r in results)
     return {
-        "totalPostsToday": fb["totalPostsToday"] + li["totalPostsToday"],
-        "postsYesterday": fb["postsYesterday"] + li["postsYesterday"],
+        "totalPostsToday": sum(r["totalPostsToday"] for r in results),
+        "postsYesterday": sum(r["postsYesterday"] for r in results),
         "totalPosts": total,
         "highScoreCount": high,
         "highScorePercent": round((high / total) * 100, 1) if total > 0 else 0,
-        "seededToday": fb["seededToday"] + li["seededToday"],
+        "seededToday": sum(r["seededToday"] for r in results),
         "totalVisible": total,
         "kpiProgress": kpi_p,
         "kpiTarget": kpi_t,
@@ -1376,7 +1372,7 @@ def get_unified_posts(
 def _tables_for_platform(platform: str) -> list[str]:
     """Resolve platform token -> table list."""
     table = _PLATFORM_TABLE.get((platform or "").lower())
-    return [table] if table else ["facebook_posts", "linkedin_posts"]
+    return [table] if table else ["facebook_posts", "linkedin_posts", "threads_posts"]
 
 
 def filter_unified_posts(
@@ -1436,25 +1432,8 @@ def get_unified_stats(
     if len(tables) == 1:
         return _fetch_stats(table=tables[0], email=email)
 
-    # Merge stats from multiple platforms
-    fb = _fetch_stats(table="facebook_posts", email=email)
-    li = _fetch_stats(table="linkedin_posts", email=email)
-
-    total_posts = fb["totalPosts"] + li["totalPosts"]
-    high_count = fb["highScoreCount"] + li["highScoreCount"]
-
-    return {
-        "totalPostsToday": fb["totalPostsToday"] + li["totalPostsToday"],
-        "postsYesterday": fb["postsYesterday"] + li["postsYesterday"],
-        "totalPosts": total_posts,
-        "highScoreCount": high_count,
-        "highScorePercent": round((high_count / total_posts) * 100, 1) if total_posts > 0 else 0,
-        "seededToday": fb["seededToday"] + li["seededToday"],
-        "totalVisible": total_posts,
-        "kpiProgress": fb.get("kpiProgress", 0) + li.get("kpiProgress", 0),
-        "kpiTarget": fb.get("kpiTarget", 0) + li.get("kpiTarget", 0),
-        "kpiProgressPercent": round(((fb.get("kpiProgress", 0) + li.get("kpiProgress", 0)) / (fb.get("kpiTarget", 0) + li.get("kpiTarget", 0))) * 100, 1) if (fb.get("kpiTarget", 0) + li.get("kpiTarget", 0)) > 0 else 0,
-    }
+    # Merge stats across all resolved tables (facebook_posts, linkedin_posts, threads_posts)
+    return _compute_quick_stats(email=email, platform=platform, tables=tables)
 
 
 # ── Daily trend (Post Feed dashboard) ────────────────────────────────────────────
