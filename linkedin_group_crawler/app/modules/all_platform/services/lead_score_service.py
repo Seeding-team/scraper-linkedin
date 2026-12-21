@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from typing import Any, Optional
 
 import httpx
@@ -71,6 +72,11 @@ _DELETE_BELOW_SCORE = 40
 
 # Ngưỡng điểm cao dùng chung
 _HIGH_SCORE = 70
+
+
+def is_crawl_ai_filter_disabled() -> bool:
+    """Return True when post AI/competitor filtering & auto-deletion are disabled (Dev pass-through mode)."""
+    return os.getenv("DISABLE_CRAWL_AI_FILTER", "").strip().lower() in {"1", "true", "yes"}
 
 
 def is_lead_scoring_configured() -> bool:
@@ -254,7 +260,7 @@ async def score_and_save_posts(
     platform_name = _table_to_platform(table)
     src_label = crawl_source or ("extension" if (id_member or platform_name != "facebook") else "public_4g")
 
-    if not is_lead_scoring_configured():
+    if not is_lead_scoring_configured() and not is_crawl_ai_filter_disabled():
         unconfigured_entries = [
             {
                 "platform": platform_name,
@@ -288,14 +294,13 @@ async def score_and_save_posts(
         if not post_id or not content.strip():
             return
 
-        # MASTER REQUIREMENT 2026-11-15: Riêng Threads, chỉ nhận bài viết tiếng Việt.
-        # Bỏ qua AI check (tiết kiệm 100% token) và gạch ngay khỏi DB nếu là tiếng Anh hoặc ngoại ngữ.
+        # Lọc ngôn ngữ cho Threads theo cờ môi trường (mặc định chỉ tiếng Việt; Dev nhận EN + VI).
         if table == "threads_posts":
-            from app.modules.all_platform.services.threads_language_service import is_vietnamese_content
-            if not is_vietnamese_content(content):
+            from app.modules.all_platform.services.threads_language_service import is_allowed_threads_language
+            if not is_allowed_threads_language(content):
                 await asyncio.to_thread(lambda: supabase.table(table).delete().eq("id", post_id).execute())
                 logger.info(
-                    f"[THREADS-LANG] ĐÃ GẠCH KHỎI DB bài viết Threads ngoại ngữ/tiếng Anh #{post_id}: {content[:60]}..."
+                    f"[THREADS-LANG] ĐÃ GẠCH KHỎI DB bài viết Threads ngoại ngữ #{post_id}: {content[:60]}..."
                 )
                 summary["deleted"] += 1
                 if post_url:
@@ -316,13 +321,58 @@ async def score_and_save_posts(
                             "is_competitor": False,
                             "is_buyer": False,
                             "lead_need_category": "Ngoại ngữ (Loại trừ)",
-                            "lead_score_reason": "Bỏ qua AI check & gạch khỏi DB do bài viết tiếng Anh / ngoại ngữ (chỉ nhận bài tiếng Việt trên Threads)",
+                            "lead_score_reason": "Bỏ qua AI check & gạch khỏi DB do ngoại ngữ không được phép",
                             "contact_phone": None,
                             "auto_seeding_created": False,
                             "zalo_triggered": False,
                         }
                     )
                 return
+
+        if is_crawl_ai_filter_disabled():
+            passthrough_score = 80
+            passthrough_reason = "Tắt lọc AI (chỉ lọc bài hôm nay · tiếng Anh / tiếng Việt)"
+            try:
+                await asyncio.to_thread(
+                    lambda: supabase.table(table)
+                    .update(
+                        {
+                            "lead_score": passthrough_score,
+                            "lead_score_reason": passthrough_reason,
+                        }
+                    )
+                    .eq("id", post_id)
+                    .execute()
+                )
+            except Exception as exc:
+                logger.warning("lead_score passthrough update lỗi cho %s#%s: %s", table, post_id, exc)
+            summary["total"] += 1
+            summary["high"] += 1
+            if post_url:
+                audit_results.append(
+                    {
+                        "platform": platform_name,
+                        "crawl_source": src_label,
+                        "run_id": run_id,
+                        "proxy_node": proxy_node,
+                        "group_id": row.get("group_id"),
+                        "group_name": group_name,
+                        "group_url": group_url,
+                        "post_id": post_id,
+                        "post_url": post_url,
+                        "content": content,
+                        "ai_status": "passed",
+                        "lead_score": passthrough_score,
+                        "is_competitor": False,
+                        "is_buyer": True,
+                        "lead_need_category": None,
+                        "lead_score_reason": passthrough_reason,
+                        "contact_phone": None,
+                        "auto_seeding_created": False,
+                        "zalo_triggered": False,
+                    }
+                )
+            return
 
         async with semaphore:
             result = await score_text_for_lead(content, keywords=keywords)

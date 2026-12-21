@@ -15,6 +15,7 @@ Các bước lọc (chạy đồng bộ, router gọi qua `asyncio.to_thread`):
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -159,8 +160,13 @@ def save_threads_crawl_batch(
 
     limit = post_limit if post_limit and post_limit > 0 else DEFAULT_POST_LIMIT
     limit = min(limit, MAX_POST_LIMIT)
-    effective_max_age_days = max_age_days if (max_age_days and max_age_days > 0) else 7
-    cutoff = now - timedelta(days=effective_max_age_days)
+    only_today = os.getenv("CRAWL_ONLY_TODAY_POSTS", "").strip().lower() in {"1", "true", "yes"}
+    if only_today:
+        vn_tz = timezone(timedelta(hours=7))
+        cutoff = datetime.now(vn_tz).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    else:
+        effective_max_age_days = max_age_days if (max_age_days and max_age_days > 0) else 7
+        cutoff = now - timedelta(days=effective_max_age_days)
 
     # 1 + 2a. Chuẩn hoá, bỏ URL lạ + trùng trong batch
     candidates: dict[str, dict] = {}
@@ -185,10 +191,10 @@ def save_threads_crawl_batch(
             skipped_invalid += 1
             continue
 
-        # 2d. MASTER REQUIREMENT 2026-11-15: Riêng Threads, chỉ nhận bài viết tiếng Việt.
-        # Bỏ qua và không lưu vào DB nếu bài viết là tiếng Anh hoặc tiếng nước khác.
-        from app.modules.all_platform.services.threads_language_service import is_vietnamese_content
-        if not is_vietnamese_content(raw.get("content") or ""):
+        # 2d. Lọc ngôn ngữ theo cờ môi trường: mặc định chỉ tiếng Việt;
+        # khi bật CRAWL_ALLOW_ENGLISH_AND_VIETNAMESE=1 (Dev) nhận cả tiếng Anh & tiếng Việt.
+        from app.modules.all_platform.services.threads_language_service import is_allowed_threads_language
+        if not is_allowed_threads_language(raw.get("content") or ""):
             skipped_invalid += 1
             continue
 
@@ -271,7 +277,8 @@ def save_threads_crawl_batch(
     else:
         inserted_rows = []
 
-    if inserted_rows:
+    disable_filter = os.getenv("DISABLE_CRAWL_AI_FILTER", "").strip().lower() in {"1", "true", "yes"}
+    if inserted_rows and not disable_filter:
         from app.modules.all_platform.services.crawl_exclude_service import auto_reject_if_excluded
 
         for row in inserted_rows:

@@ -8,6 +8,7 @@ Yêu cầu Master (2026-11-15):
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Optional
 
@@ -22,9 +23,19 @@ VIETNAMESE_DIACRITICS_RE = re.compile(
     r"ÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ]"
 )
 
-# Ký tự chữ tượng hình hoặc ngoại ngữ phi Latin (Trung, Nhật, Hàn, Nga, Thái, Ả Rập...)
+# Ký tự chữ tượng hình hoặc ngoại ngữ phi Latin (Trung, Nhật, Hàn, Nga, Thái, Ả Rập, Hindi, Do Thái, Hy Lạp...)
 FOREIGN_SCRIPTS_RE = re.compile(
-    r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f]"
+    r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f"
+    r"\u0900-\u097f\u0590-\u05ff\u0370-\u03ff]"
+)
+
+# Ký tự Latin đặc trưng của ngoại ngữ khác (Tây Ban Nha, Đức, Pháp, Thổ Nhĩ Kỳ, Ba Lan, Bắc Âu...)
+_NON_EN_VI_LATIN_RE = re.compile(r"[¿¡ñÑßüÜöÖäÄçÇşŞğĞıİłŁčČřŘžŽěĚůŮåÅøØæÆ]")
+
+# Ký tự chỉ có trong tiếng Việt (không xuất hiện ở tiếng Anh hay tiếng Pháp/Tây Ban Nha thông dụng)
+_VI_SPECIFIC_RE = re.compile(
+    r"[ăắằẳẵặâấầẩẫậđêếềểễệôốồổỗộơớờởỡợưứừửữự"
+    r"ĂẮẰẲẴẶÂẤẦẨẪẬĐÊẾỀỂỄỆÔỐỒỔỖỘƠỚỜỞỠỢƯỨỪỬỮỰ]"
 )
 
 # Từ dừng phổ biến của tiếng Anh
@@ -50,6 +61,47 @@ UNACCENTED_VIETNAMESE_WORDS = {
     "ung", "dung", "dich", "vu", "ho", "tro", "re", "uy", "tin", "chat", "luong",
     "chuyen", "nghiep", "cong", "ty", "du", "an", "gia", "re", "chay", "quang", "cao"
 }
+
+
+def is_english_or_vietnamese_content(text: Optional[str]) -> bool:
+    """Cho phép bài viết tiếng Anh hoặc tiếng Việt; loại bỏ ngoại ngữ khác (Trung/Hàn/Nhật/Nga/Thái/TBN/Đức...)."""
+    if not text or not str(text).strip():
+        return False
+    clean = str(text).strip()
+
+    # 1. Chặn các hệ chữ phi Latin
+    if FOREIGN_SCRIPTS_RE.search(clean):
+        return False
+
+    # 2. Chắc chắn là tiếng Việt nếu có nguyên âm/phụ âm đặc trưng tiếng Việt
+    if _VI_SPECIFIC_RE.search(clean):
+        return True
+
+    # 3. Chặn ký tự Latin đặc trưng của ngoại ngữ khác (TBN, Đức, Pháp, Thổ Nhĩ Kỳ, Ba Lan, Bắc Âu...)
+    if _NON_EN_VI_LATIN_RE.search(clean):
+        return False
+
+    # 4. Có dấu tiếng Việt còn lại (à/á/ả/ã/ạ...) -> cho qua
+    if VIETNAMESE_DIACRITICS_RE.search(clean):
+        return True
+
+    # 5. Chữ Latin thuần (tiếng Anh hoặc tiếng Việt không dấu)
+    return bool(re.search(r"[a-zA-Z]{2,}", clean))
+
+
+def is_allowed_threads_language(text: Optional[str]) -> bool:
+    """Kiểm tra ngôn ngữ bài Threads theo cờ môi trường.
+    - Mặc định (App/Production): chỉ tiếng Việt (`is_vietnamese_content`).
+    - Khi bật `CRAWL_ALLOW_ENGLISH_AND_VIETNAMESE=1` (Dev): nhận cả tiếng Anh & tiếng Việt.
+    """
+    allow_en_vi = os.getenv("CRAWL_ALLOW_ENGLISH_AND_VIETNAMESE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if allow_en_vi:
+        return is_english_or_vietnamese_content(text)
+    return is_vietnamese_content(text)
 
 
 def is_vietnamese_content(text: Optional[str]) -> bool:

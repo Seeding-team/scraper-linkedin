@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -436,7 +437,7 @@ def sync_process_and_save_posts_db(
             logger.error("Error saving to facebook_posts: %s", exc)
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    if inserted_rows:
+    if inserted_rows and os.getenv("DISABLE_CRAWL_AI_FILTER", "").strip().lower() not in {"1", "true", "yes"}:
         from app.modules.all_platform.services.crawl_exclude_service import auto_reject_if_excluded
 
         for row in inserted_rows:
