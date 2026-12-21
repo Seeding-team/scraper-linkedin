@@ -126,3 +126,13 @@ def test_multi_email_allowlist_and_dual_4g_proxies(monkeypatch):
         "http://stanford8630:Markeeai%40123%21@103.216.74.218:4434",
         "http://clarabreiten180:Markeeai%40123%21@103.216.74.218:4554",
     ]
+
+    # Active Dev proxy explicitly specifying http:// keeps HTTP scheme (shorthand defaults to socks5://)
+    assert (
+        parse_proxy_entry("http://mileswest806:nzu4otq3njcx@180.93.2.171:3131")
+        == "http://mileswest806:nzu4otq3njcx@180.93.2.171:3131"
+    )
+    assert (
+        parse_proxy_entry("180.93.2.171:3131:mileswest806:nzu4otq3njcx")
+        == "socks5://mileswest806:nzu4otq3njcx@180.93.2.171:3131"
+    )
