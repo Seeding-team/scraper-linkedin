@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from app.modules.all_platform.auth_deps import get_current_user
 from app.modules.all_platform.schemas import BaseResponse
@@ -12,6 +13,13 @@ from app.modules.all_platform.schemas.crm_lead import (
     CrmLeadCreate,
     CrmLeadHandoverRequest,
     CrmLeadUpdate,
+)
+from app.modules.all_platform.schemas.crm_call_center import (
+    CrmLeadCallCreate,
+    CrmLeadCallUpdate,
+    CrmLeadClearDnc,
+    CrmLeadMarkWrongNumber,
+    CrmLeadMessageCreate,
 )
 from app.modules.all_platform.schemas.crm_lead_import import (
     ImportConfirmRequest,
@@ -45,6 +53,7 @@ from app.modules.all_platform.services.crm_lead_service import (
     update_lead,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -359,3 +368,113 @@ def leads_convert(lead_id: str, payload: CrmLeadConvertRequest, request: Request
         )
     except Exception as exc:
         return _error(exc)
+
+
+# ── Call Center (Lead 360 - Task 1) ────────────────────────────────────────────────────────────
+def _cc_error(exc: Exception) -> JSONResponse:
+    """Loi Call Center tra DUNG ma HTTP (400/403/409/404) de FE khoa nut + hien ly do; body van la BaseResponse."""
+    from app.modules.all_platform.services.crm_call_center_service import CallCenterConflict, CallCenterError
+
+    if isinstance(exc, PermissionError):
+        status = 403
+    elif isinstance(exc, CallCenterConflict):
+        status = 409
+    elif isinstance(exc, CallCenterError):
+        status = 400
+    elif isinstance(exc, ValueError) and "tim thay" in str(exc).lower():
+        status = 404
+    elif isinstance(exc, ValueError):
+        status = 400
+    else:
+        logger.exception("Call Center loi khong mong doi")
+        return JSONResponse(status_code=500, content={"success": False, "message": "Lỗi hệ thống khi xử lý Call Center.", "data": None})
+    return JSONResponse(status_code=status, content={"success": False, "message": str(exc), "data": None})
+
+
+@router.get("/{lead_id}/calls")
+def leads_calls(lead_id: str, user: dict[str, Any] = Depends(get_current_user)):
+    try:
+        get_lead(lead_id, user)  # quyen xem (ke ca nguoi chi xem nho tung goi)
+        from app.modules.all_platform.services.crm_call_center_service import list_calls
+
+        return BaseResponse(success=True, data=list_calls(lead_id))
+    except Exception as exc:
+        return _cc_error(exc)
+
+
+@router.post("/{lead_id}/calls")
+def leads_calls_create(lead_id: str, payload: CrmLeadCallCreate, user: dict[str, Any] = Depends(get_current_user)):
+    """Ghi nhan cuoc goi (thu cong). Cung idempotency_key -> tra ban ghi cu, khong dem trung."""
+    try:
+        from app.modules.all_platform.services.crm_call_center_service import log_call
+
+        result = log_call(lead_id, payload.model_dump(exclude_unset=True), user)
+        return BaseResponse(success=True, message="Đã ghi nhận cuộc gọi" if not result["replayed"] else "Cuộc gọi đã được ghi nhận trước đó", data=result)
+    except Exception as exc:
+        return _cc_error(exc)
+
+
+@router.put("/{lead_id}/calls/{call_id}")
+def leads_calls_update(lead_id: str, call_id: str, payload: CrmLeadCallUpdate, user: dict[str, Any] = Depends(get_current_user)):
+    try:
+        from app.modules.all_platform.services.crm_call_center_service import update_call
+
+        return BaseResponse(success=True, message="Đã cập nhật cuộc gọi", data=update_call(lead_id, call_id, payload.model_dump(exclude_unset=True), user))
+    except Exception as exc:
+        return _cc_error(exc)
+
+
+@router.post("/{lead_id}/messages")
+async def leads_messages_create(lead_id: str, payload: CrmLeadMessageCreate, user: dict[str, Any] = Depends(get_current_user)):
+    """Nhan tin cho khach. Mac dinh dry-run (khong gui that); Zalo that chi khi message_adapter='zalo' trong crm_cc_settings.
+    Bi chan (409) khi Khong lien he lai, SDT ngoai allowlist (che do thu) hoac vuot gioi han toc do."""
+    try:
+        import asyncio
+
+        from starlette.concurrency import run_in_threadpool
+
+        from app.modules.all_platform.services.crm_call_center_service import send_message
+        from app.modules.all_platform.services.crm_call_center_zalo import bind_main_loop
+
+        bind_main_loop(asyncio.get_running_loop())  # worker ZCA gan voi loop chinh; service chay o threadpool
+        data = await run_in_threadpool(send_message, lead_id, payload.model_dump(), user)
+        if data.get("replayed"):
+            msg = "Tin nhắn này đã được xử lý trước đó (không gửi lại)"
+        elif data.get("delivered"):
+            msg = "Đã gửi tin Zalo"
+        else:
+            msg = "Đã ghi nhận tin nhắn (chế độ thử, chưa gửi thật)"
+        return BaseResponse(success=True, message=msg, data=data)
+    except Exception as exc:
+        return _cc_error(exc)
+
+
+@router.post("/{lead_id}/call-center/mark-wrong-number")
+def leads_cc_mark_wrong_number(lead_id: str, payload: CrmLeadMarkWrongNumber, user: dict[str, Any] = Depends(get_current_user)):
+    try:
+        from app.modules.all_platform.services.crm_call_center_service import mark_wrong_number
+
+        data = mark_wrong_number(lead_id, user, payload.note)
+        return BaseResponse(success=True, message="Đã đánh dấu Sai số" if data.get("changed") else "Lead đã ở trạng thái Sai số", data=data)
+    except Exception as exc:
+        return _cc_error(exc)
+
+
+@router.post("/{lead_id}/call-center/clear-wrong-number")
+def leads_cc_clear_wrong_number(lead_id: str, payload: CrmLeadClearDnc, user: dict[str, Any] = Depends(get_current_user)):
+    try:
+        from app.modules.all_platform.services.crm_call_center_service import clear_wrong_number
+
+        return BaseResponse(success=True, message="Đã gỡ đánh dấu Sai số", data=clear_wrong_number(lead_id, user, payload.note))
+    except Exception as exc:
+        return _cc_error(exc)
+
+
+@router.post("/{lead_id}/call-center/clear-do-not-contact")
+def leads_cc_clear_dnc(lead_id: str, payload: CrmLeadClearDnc, user: dict[str, Any] = Depends(get_current_user)):
+    try:
+        from app.modules.all_platform.services.crm_call_center_service import clear_do_not_contact
+
+        return BaseResponse(success=True, message='Đã gỡ cờ "Không liên hệ lại"', data=clear_do_not_contact(lead_id, user, payload.note))
+    except Exception as exc:
+        return _cc_error(exc)

@@ -670,6 +670,11 @@ def can_view_lead(user: dict[str, Any] | None, lead: dict[str, Any] | None) -> b
         return True
     if converted_deal and can_access_by_scope(user, converted_deal.get("leaded_by"), converted_deal.get("sdr_id")):
         return True
+    # Call Center (Task 1): nhan vien tung ghi cuoc goi cho lead nay van XEM duoc sau khi lead da ban giao cho Sale
+    # (READ-ONLY - can_write_lead khong doi). Co `_called_by_user` chi duoc dat boi get_lead() khi mo MOT lead
+    # (tra DB 1 lan), khong bao gio trong vong lap danh sach.
+    if lead.get("_called_by_user"):
+        return True
     return False
 
 

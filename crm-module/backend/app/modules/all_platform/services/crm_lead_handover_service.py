@@ -479,6 +479,12 @@ def assign_lead(lead_id: str, payload: dict[str, Any], user: dict[str, Any]) -> 
     if existing:  # reload/retry cung 1 thao tac -> tra ket qua cu, KHONG gui lai
         return {"lead": lead, "handover": existing, "duplicate": True, "emailStatus": existing.get("email_status")}
 
+    # Lead Nong (Call Center) phai du 4 thong tin truoc khi ban giao (ten, SDT, nhu cau, gio khach ranh) - bao ro thieu muc nao.
+    # Chi them dieu kien phia truoc, KHONG doi checklist SQL (compute_missing_items) cua man ban giao.
+    from app.modules.all_platform.services.crm_call_center_service import assert_hot_handover_ready
+
+    assert_hot_handover_ready(lead)
+
     actor_id = str(user.get("id") or "")
     to_id = str(payload.get("to_user_id") or "").strip()
     to_user = _user_row(to_id)
