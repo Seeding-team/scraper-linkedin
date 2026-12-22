@@ -1652,7 +1652,7 @@ export function ZaloCallModal({
 
           {/* ── 3. Cụm Nút Gọi Zalo Chính (Hướng 3 — Direct Web VoIP Engine) ── */}
           <div className="space-y-2.5">
-            <div className="grid grid-cols-1 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 disabled={!canOpenZaloDirect || startingDirectCall}
@@ -1666,7 +1666,20 @@ export function ZaloCallModal({
                     : "Gọi Thoại Qua Zalo (Web)"}
                 </span>
               </button>
-              {/* Nút Video Call Qua Zalo (Web) đang tạm ẩn cho tới khi chính thức release */}
+
+              <button
+                type="button"
+                disabled={!canOpenZaloDirect || startingDirectCall}
+                onClick={() => void handleStartDirectZaloCall("video")}
+                className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] px-4 py-3 text-xs sm:text-sm font-bold text-white shadow-md shadow-emerald-600/20 transition cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
+              >
+                <Video className="h-4 w-4" />
+                <span>
+                  {startingDirectCall && callMode === "video"
+                    ? "Đang kết nối Video VoIP..."
+                    : "Video Call Qua Zalo (Web)"}
+                </span>
+              </button>
             </div>
 
             {/* ── Bảng Điều Khiển Web Softphone (ZCA VoIP 11300..11311 + UDP RTP) ── */}
