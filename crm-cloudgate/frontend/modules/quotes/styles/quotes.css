@@ -3778,8 +3778,8 @@ select.quote-compact-vat:hover {
    * (rule o tren da tu loai minh ra qua :not(.sheet-items-table--custom-
    * print-widths) nen khong con canh tranh nua). */
   .sheet-items-table--custom-print-widths th {
-    width: var(--col-print-w) !important;
-    min-width: var(--col-print-w) !important;
+    width: var(--col-print-pct, var(--col-print-w)) !important;
+    min-width: 0 !important;
   }
 }
 

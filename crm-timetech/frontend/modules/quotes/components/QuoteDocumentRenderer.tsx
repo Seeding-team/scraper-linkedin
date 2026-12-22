@@ -1403,7 +1403,11 @@ export function QuoteDocumentRenderer({
                               // KHI printPreviewMode - cho phep do rong da keo tay
                               // "song" qua luc in that (@media print binh thuong ep
                               // width:auto/% qua !important, xem comment o quotes.css).
-                              ...(printPreviewMode ? { '--col-print-w': `${resizedColumnWidths[column.key]}px` } : {}),
+                              ...(printPreviewMode ? {
+                                '--col-print-w': `${resizedColumnWidths[column.key]}px`,
+                                // Ban in: quy ra % tong do rong de bang LUON vua khung giay (le @page nho hon man hinh) - giu ty le nhu dang xem.
+                                '--col-print-pct': `${(resizedColumnWidths[column.key] / Math.max(1, Object.values(resizedColumnWidths).reduce((sum, w) => sum + w, 0))) * 100}%`,
+                              } : {}),
                             } as React.CSSProperties)
                           : undefined
                       }

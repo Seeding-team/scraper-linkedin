@@ -647,6 +647,7 @@ def _public_data_allowlist(data: dict, form_snapshot: dict) -> dict:
         "visibleColumns",
         "visibleSummaryFields",
         "visibleCustomerFields",
+        "hiddenDocumentSections",
         "printLayoutPrefs",
         "overallDiscountAmount",
     }
@@ -2665,6 +2666,19 @@ def _sync_computed_item_discounts_and_totals(
     }).eq("id", quote_id).eq("instance", _crm_instance()).execute()
 
 
+_DISPLAY_CONFIG_KEYS = ("visibleColumns", "visibleSummaryFields", "visibleCustomerFields", "hiddenDocumentSections")
+
+
+def _approved_display_only_data(payload: dict, current_data: dict) -> dict | None:
+    """Phan cau hinh hien thi THAY DOI so voi data hien tai (None neu khong co).
+    Bao gia da duyet: UI khoa gia/hang muc nen cac field khac trong payload bi bo qua."""
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    picked = {k: data[k] for k in _DISPLAY_CONFIG_KEYS if k in data and data[k] != (current_data or {}).get(k)}
+    return picked or None
+
+
 def update_quote(quote_id: str, payload: dict, actor_id: str | None) -> dict:
     """CHU Y AN TOAN (bug that da gay MAT TOAN BO hang muc + tong tien mot
     quote that trong phien nay, phat hien qua "GIA KHACH ve 0"): RPC
@@ -2676,6 +2690,16 @@ def update_quote(quote_id: str, payload: dict, actor_id: str | None) -> dict:
     RPC trong truong hop nay, KHONG duoc mac dinh ve []."""
     current_quote = _ensure_quote_in_instance(quote_id)
     supabase: Client = get_supabase_client()
+    # Bao gia DA DUYET van cho doi CAU HINH HIEN THI (cot/tong hop gia/thong tin
+    # khach/section cuoi) - yeu cau "duyet r van bam dc cho tien". RPC quote_update
+    # chan moi thay doi khi status=approved nen day THANG cac key hien thi vao
+    # cot data (khong dong toi gia/hang muc), khong qua RPC.
+    if current_quote.get("status") == "approved":
+        display_only = _approved_display_only_data(payload, current_quote.get("data") or {})
+        if display_only is not None:
+            merged = {**(current_quote.get("data") or {}), **display_only}
+            supabase.table(QUOTES_TABLE).update({"data": merged}).eq("id", quote_id).eq("instance", _crm_instance()).execute()
+            return get_quote(quote_id)
     _normalize_optional_uuid_fields(payload, ("issuer_company_id", "project_id", "quote_form_id"))
     _normalize_quote_item_uuid_fields(payload.get("items"))
     # vat_amount override (Import Excel) chi tin khi quote nay THAT SU la quote
