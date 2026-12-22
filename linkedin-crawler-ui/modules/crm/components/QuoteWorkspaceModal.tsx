@@ -9345,7 +9345,7 @@ export function QuoteWorkspaceModal({
                     draft={columnVisibilityDraft}
                     onChange={handleColumnVisibilityChange}
                     quoteFormId={quote?.quoteFormId || draftFormId || defaultFormId}
-                    readOnly={!isDraft || isLockedForReview}
+                    readOnly={false /* cho doi cot hien thi ca khi cho duyet/da duyet */}
                   />
                 ) : null}
                 {/* "chỉnh xoay ngang, xoay dọc, căn chỉnh cột ở đây luôn" -
